@@ -15,10 +15,9 @@ workflows:
         distribution_type: app_store
         bundle_identifier: com.keremcan534.roadhaul
       vars:
-        # TODO(app-store-id): the app's Apple ID in App Store Connect (App Information > Apple ID, digits only).
-        # Make the app there first (bundle id com.keremcan534.roadhaul), then put its id here.
+        # The app's Apple ID in App Store Connect (App Information > Apple ID, digits only).
         # The build stops at "Check the placeholders" while this is not a number.
-        APP_STORE_APPLE_ID: APP_STORE_APPLE_ID_PLACEHOLDER
+        APP_STORE_APPLE_ID: 6840440971
         XCODE_PROJECT: ios/App/App.xcodeproj
         XCODE_SCHEME: App
         # The iPhone app's build of the game (vite.config.ts: its licences, AdMob always in).

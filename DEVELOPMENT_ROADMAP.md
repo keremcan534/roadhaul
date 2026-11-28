@@ -724,11 +724,11 @@ same game and the same six one-time products, through the App Store; Android kee
 | Item | State | Notes |
 |---|---|---|
 | Xcode project, icon, launch image, Info.plist in ten languages | ✅ | `ios/`, `scripts/ios-assets.mjs`, `scripts/ios-plist.mjs`: iPhone only, landscape, iOS 16.4 (ES2022's static blocks, as the page checks) |
-| App Store purchases | ✅ | `appStoreBilling.ts`: StoreKit's current entitlements, "Restore purchases" syncs first (`PurchaseStore.sync`), purchases made outside the game read again |
+| App Store purchases | ✅ | `appStoreBilling.ts`: the products under `roadhaul.<id>` in App Store Connect, StoreKit's current entitlements, "Restore purchases" syncs first (`PurchaseStore.sync`), purchases made outside the game read again |
 | Ads | ✅ | `iosAdmob.ts` (Google's iOS test ids until the game's own are filled in), consent, then the tracking question, then the SDK (`admobAds.ts`) |
 | Reminders, rating sheet, photo sharing, cloud save | ✅ | No channels and no update notice on iOS; the rating sheet is the App Store's; the mirror files ride in the phone's backup |
 | Store wording | ✅ | `<key>.ios` texts where Android or Google Play is named; `?ios` shows them in a browser |
 | Quality preset | ✅ | WebKit rounds the core count, so an iPhone counts as an unknown phone: medium; the 1.5 pixel-ratio cap holds on 3x screens |
 | Codemagic → TestFlight | ✅ | `codemagic.yaml`, `ios-testflight`, by hand; the App Store Apple ID is a placeholder |
 | App Store screenshots | ✅ | `node scripts/storeArt.mjs ios`: 2796 × 1290 from the Google Play footage, into `store-art/ios` (not in git) |
-| Not yet | ⏳ | Built and tried on an iPhone; the game's own iOS AdMob ids; the products and the listing in App Store Connect |
+| Not yet | ⏳ | Built and tried on an iPhone; the products (`roadhaul.<id>`) and the listing in App Store Connect |

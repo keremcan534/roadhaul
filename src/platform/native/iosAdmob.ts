@@ -8,18 +8,13 @@ export const IOS_ADMOB_TEST = Object.freeze({
   rewarded: 'ca-app-pub-3940256099942544/1712485313',
 });
 
-// TODO(ios-admob): the game's own iOS AdMob app and units. Make the iOS app "RoadHaul" in AdMob (bundle id
-// com.keremcan534.roadhaul) with a rewarded and an interstitial unit, then fill in:
-//   appId         the iOS app's id,         ca-app-pub-XXXXXXXXXXXXXXXX~XXXXXXXXXX
-//   interstitial  its interstitial unit,    ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX
-//   rewarded      its rewarded unit,        ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX
-// and run `node scripts/ios-plist.mjs`, so Info.plist's GADApplicationIdentifier follows
-// (tests/unit/release/iosApp.test.ts checks it). While a value is empty the iPhone app uses Google's test id for it and
-// earns nothing.
+// The game's own iOS AdMob app "RoadHaul" (bundle id com.keremcan534.roadhaul) and its interstitial and rewarded units.
+// After changing appId, run `node scripts/ios-plist.mjs`, so Info.plist's GADApplicationIdentifier follows
+// (tests/unit/release/iosApp.test.ts checks it). A value left empty falls back to Google's test id and earns nothing.
 const IOS_ADMOB_OWN = {
-  appId: '',
-  interstitial: '',
-  rewarded: '',
+  appId: 'ca-app-pub-4675611804414203~4128049208',
+  interstitial: 'ca-app-pub-4675611804414203/5465181601',
+  rewarded: 'ca-app-pub-4675611804414203/6834103590',
 };
 
 /** The iOS ids in use: the game's own where filled in, Google's test ids otherwise. */

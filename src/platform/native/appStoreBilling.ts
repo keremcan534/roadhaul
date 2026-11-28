@@ -20,10 +20,12 @@ export interface AppStoreStore extends PurchaseStore {
 
 /**
  * The App Store in the iPhone app (@capgo/native-purchases, StoreKit 2), for MonetizationService. The same six one-time
- * products as on Google Play, under the same ids (data/config/products.ts), each a non-consumable in App Store Connect:
- * bought once, kept for good, read back from StoreKit's current entitlements at every start (a refund or a revoked
- * family-shared purchase drops out of them). The plugin finishes each transaction as it is made. "Restore purchases"
- * asks the App Store to sync this account's purchases first (`sync`, AppStore.sync: it may ask the player to sign in).
+ * products as on Google Play (data/config/products.ts), each a non-consumable in App Store Connect under the game's id
+ * with a `roadhaul.` prefix (appStoreProductId: App Store product ids are unique across the developer account, and
+ * `remove_ads` and `supporter_pack` are other apps' already). Only this module sees the App Store's ids: the game,
+ * its saved state and its shop keep their own. Each product is bought once, kept for good, read back from StoreKit's
+ * current entitlements at every start (a refund or a revoked family-shared purchase drops out of them). The plugin
+ * finishes each transaction as it is made. "Restore purchases" asks the App Store to sync this account's purchases first (`sync`, AppStore.sync: it may ask the player to sign in).
  *
  * The entry point loads this module only in the iPhone app.
  */
@@ -41,10 +43,10 @@ class AppStoreBilling implements AppStoreStore {
   readonly enabled = true;
 
   async products(ids: readonly ProductId[]): Promise<readonly StoreProduct[]> {
-    const { products } = await NativePurchases.getProducts({ productIdentifiers: [...ids], productType: PURCHASE_TYPE.INAPP });
+    const { products } = await NativePurchases.getProducts({ productIdentifiers: ids.map(appStoreProductId), productType: PURCHASE_TYPE.INAPP });
     // In the order asked for; a product not set up (or not cleared for sale) in App Store Connect is left out.
     return ids.flatMap((id) => {
-      const product = products.find((candidate) => candidate.identifier === id);
+      const product = products.find((candidate) => gameProductId(candidate.identifier) === id);
       return product === undefined ? [] : [{ id, price: product.priceString }];
     });
   }
@@ -52,8 +54,8 @@ class AppStoreBilling implements AppStoreStore {
   async purchase(id: ProductId): Promise<PurchaseOutcome> {
     try {
       // StoreKit resolves a paid purchase only; one owned already comes back as it is, at no charge.
-      const transaction = await NativePurchases.purchaseProduct({ productIdentifier: id, productType: PURCHASE_TYPE.INAPP, quantity: 1 });
-      return transaction.productIdentifier === id && transaction.revocationDate === undefined ? 'purchased' : 'failed';
+      const transaction = await NativePurchases.purchaseProduct({ productIdentifier: appStoreProductId(id), productType: PURCHASE_TYPE.INAPP, quantity: 1 });
+      return gameProductId(transaction.productIdentifier) === id && transaction.revocationDate === undefined ? 'purchased' : 'failed';
     } catch (error) {
       return appStoreOutcome(error);
     }
@@ -70,19 +72,36 @@ class AppStoreBilling implements AppStoreStore {
 
   onChange(listener: () => void): void {
     void NativePurchases.addListener('transactionUpdated', (transaction) => {
-      if (isProductId(transaction.productIdentifier)) {
+      if (gameProductId(transaction.productIdentifier) !== null) {
         listener();
       }
     });
   }
 }
 
+/** The prefix of the game's product ids in App Store Connect. */
+const APP_STORE_PREFIX = 'roadhaul.';
+
+/** A product's id in App Store Connect: the game's id with the prefix (`remove_ads` is `roadhaul.remove_ads`). */
+export function appStoreProductId(id: ProductId): string {
+  return APP_STORE_PREFIX + id;
+}
+
+/** The game's id of an App Store product id, or null for one that is not the game's (unprefixed ones included). */
+export function gameProductId(appStoreId: string | null | undefined): ProductId | null {
+  if (typeof appStoreId !== 'string' || !appStoreId.startsWith(APP_STORE_PREFIX)) {
+    return null;
+  }
+  const id = appStoreId.slice(APP_STORE_PREFIX.length);
+  return isProductId(id) ? id : null;
+}
+
 /** The game's products among StoreKit's current entitlements, once each; refunded or revoked ones never count. */
 export function ownedProducts(entitlements: readonly AppStoreTransaction[]): ProductId[] {
   const owned: ProductId[] = [];
   for (const transaction of entitlements) {
-    const id = transaction.productIdentifier;
-    if (isProductId(id) && transaction.revocationDate === undefined && !owned.includes(id)) {
+    const id = gameProductId(transaction.productIdentifier);
+    if (id !== null && transaction.revocationDate === undefined && !owned.includes(id)) {
       owned.push(id);
     }
   }
