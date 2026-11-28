@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attachNativeApp, isNativeApp, type NativeAppShell } from '../../../src/platform/native/nativeApp';
+import { appPlatform, attachNativeApp, isNativeApp, type NativeAppShell } from '../../../src/platform/native/nativeApp';
 
 /** The app around the game, driven by the test: press back, send the app away. */
 function fakeShell() {
@@ -68,5 +68,29 @@ describe('isNativeApp', () => {
     expect(isNativeApp({ Capacitor: {} })).toBe(false);
     expect(isNativeApp({ Capacitor: { isNativePlatform: () => false } })).toBe(false);
     expect(isNativeApp({ Capacitor: { isNativePlatform: () => true } })).toBe(true);
+  });
+});
+
+describe('appPlatform', () => {
+  const android = { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' } };
+  const iphone = { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios' } };
+  const browser = { Capacitor: { isNativePlatform: () => false, getPlatform: () => 'web' } };
+
+  it('tells the Android app, the iPhone app and a browser apart', () => {
+    expect(appPlatform(android)).toBe('android');
+    expect(appPlatform(iphone)).toBe('ios');
+    expect(appPlatform(browser)).toBe('web');
+    expect(appPlatform({})).toBe('web');
+    // An older bridge that names no platform: the Android app, as before the iPhone app.
+    expect(appPlatform({ Capacitor: { isNativePlatform: () => true } })).toBe('android');
+  });
+
+  it('gives a browser the iPhone app\'s wording with ?ios, and never changes an app\'s', () => {
+    expect(appPlatform(browser, '?ios')).toBe('ios');
+    expect(appPlatform({}, '?store=simulated&ios=1')).toBe('ios');
+    expect(appPlatform(browser, '?lang=de')).toBe('web');
+    expect(appPlatform(browser, '?iosx=1&lang=ios')).toBe('web');
+    expect(appPlatform(android, '?ios')).toBe('android');
+    expect(appPlatform(iphone, '')).toBe('ios');
   });
 });

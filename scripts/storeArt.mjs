@@ -12,6 +12,13 @@
 // Chromium, frame by frame on the high preset. Scenes of the road are shot once; the panels, and the HUD in the cab,
 // in each listing's language. The footage is kept in store-video/screens (ignored by git), so a second run only
 // composes; drawn in software, a first run takes an hour or so.
+//
+//   node scripts/storeArt.mjs ios
+//
+// composes the App Store's iPhone screenshots from that footage, shooting nothing (run the Google Play one first):
+// the same seven pictures and captions at 2796 × 1290, the 6.9" iPhone's screen on its side (the game is played
+// landscape), into store-art/ios/<locale>/01.jpg … 07.jpg (ignored by git; uploaded by hand). App Store Connect scales
+// them down for the smaller iPhones.
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -23,6 +30,16 @@ const FOOTAGE = join(ROOT, 'store-video/screens');
 const PORT = 4180;
 /** Browsers shooting at once: each draws in software on several threads. */
 const WORKERS = 2;
+
+/** `ios`: the App Store's iPhone screenshots, composed from the footage already shot. */
+const IOS = process.argv[2] === 'ios';
+const IOS_ART = join(ROOT, 'store-art/ios');
+/**
+ * A picture's layout, in CSS pixels, and the scale it is rendered at. Google Play's: 1920 × 1080. The iPhone's
+ * 2796 × 1290 is laid out at 1864 × 860 and rendered at 1.5 (the same type sizes and margins, a wider frame).
+ */
+const PLAY_FRAME = { width: 1920, height: 1080, scale: 1 };
+const IPHONE_FRAME = { width: 1864, height: 860, scale: 1.5 };
 
 /** Each listing, and the game's language it is written in. */
 const LOCALES = {
@@ -201,16 +218,16 @@ p{margin:14px 0 0 4px;font:500 52px/1.2 Oswald,sans-serif;letter-spacing:.03em;c
 .frame>.brand .wordmark{width:${(40 * 310.5) / 42}px}`;
 
 /** A scene of the road filling the picture, the caption over its sky: the headline on one line, clear of the scene. */
-function scenePage(picture, drawings, lang, caption) {
+function scenePage(picture, drawings, lang, caption, { width, height } = PLAY_FRAME) {
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><style>${FONT_FACES}</style><style>
-html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:${ASPHALT}}
-.frame{position:relative;width:1920px;height:1080px;overflow:hidden}
-.shot{position:absolute;inset:0;width:1920px;height:1080px}
+html,body{margin:0;width:${width}px;height:${height}px;overflow:hidden;background:${ASPHALT}}
+.frame{position:relative;width:${width}px;height:${height}px;overflow:hidden}
+.shot{position:absolute;inset:0;width:${width}px;height:${height}px;object-fit:cover}
 .shade{position:absolute;inset:0;background:
   linear-gradient(180deg,rgba(18,12,22,.86) 0%,rgba(18,12,22,.72) 20%,rgba(18,12,22,0) 40%),
   linear-gradient(0deg,rgba(10,10,12,.55) 0%,rgba(10,10,12,0) 22%),
   radial-gradient(130% 100% at 50% 50%,rgba(0,0,0,0) 62%,rgba(0,0,0,.28) 100%)}
-.copy{position:absolute;left:96px;top:50px;width:1728px}
+.copy{position:absolute;left:96px;top:50px;width:${width - 192}px}
 ${COPY_CSS}
 ${BRAND_CSS}
 </style></head><body><div class="frame">
@@ -225,17 +242,17 @@ ${brand(drawings.markSvg, drawings.wordSvg)}
  * A phone on its side showing the game at a phone's size (a panel, or the cab with its HUD), turned a little towards
  * the caption, on a blur of the same picture. The phone is plain and unbranded, as in the store video.
  */
-function phonePage(picture, drawings, lang, caption) {
+function phonePage(picture, drawings, lang, caption, { width, height } = PLAY_FRAME) {
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><style>${FONT_FACES}</style><style>
-html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:${ASPHALT}}
-.frame{position:relative;width:1920px;height:1080px;overflow:hidden}
-.blur{position:absolute;inset:-60px;width:2040px;height:1200px;object-fit:cover;filter:blur(30px) brightness(.45) saturate(1.15)}
+html,body{margin:0;width:${width}px;height:${height}px;overflow:hidden;background:${ASPHALT}}
+.frame{position:relative;width:${width}px;height:${height}px;overflow:hidden}
+.blur{position:absolute;inset:-60px;width:${width + 120}px;height:${height + 120}px;object-fit:cover;filter:blur(30px) brightness(.45) saturate(1.15)}
 .shade{position:absolute;inset:0;background:
   radial-gradient(42% 55% at 68% 52%,rgba(242,163,58,.16),rgba(242,163,58,0) 72%),
   linear-gradient(90deg,rgba(10,8,14,.6),rgba(10,8,14,0) 55%)}
 .copy{position:absolute;left:96px;top:50%;width:640px;transform:translateY(-58%)}
 .stage{position:absolute;inset:0;perspective:2400px}
-.phone{position:absolute;left:1316px;top:540px;padding:26px;border-radius:70px;transform-style:preserve-3d;
+.phone{position:absolute;left:${width - 604}px;top:${height / 2}px;padding:26px;border-radius:70px;transform-style:preserve-3d;
   transform:translate(-50%,-50%) rotateY(-12deg) rotateX(4deg) scale(.56);
   background:linear-gradient(150deg,#34373e,#101114 38%,#08090b);
   box-shadow:0 70px 160px rgba(0,0,0,.62),inset 0 0 0 3px rgba(255,255,255,.08),0 0 0 2px rgba(0,0,0,.85)}
@@ -272,9 +289,9 @@ ${brand(drawings.markSvg, drawings.wordSvg)}
 </div></body></html>`;
 }
 
-/** Renders `html` at `width` × `height` into a JPEG at `file`, once its fonts are in. */
-async function render(browser, html, width, height, file) {
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+/** Renders `html` laid out at `width` × `height`, `scale` times that in pixels, into a JPEG at `file`, once its fonts are in. */
+async function render(browser, html, width, height, file, scale = 1) {
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale });
   await page.setContent(html, { waitUntil: 'load' });
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate(async () => {
@@ -332,13 +349,20 @@ async function shoot(baseUrl) {
   await Promise.all(Array.from({ length: WORKERS }, worker));
 }
 
-const stop = await serveBuild(PORT);
-try {
-  await shoot(`http://127.0.0.1:${PORT}/`);
-} finally {
-  stop();
+if (IOS) {
+  if (!existsSync(join(FOOTAGE, 'en', 'stills', 'stills.json'))) {
+    throw new Error(`No footage in ${FOOTAGE}: run \`node scripts/storeArt.mjs\` (Google Play's) first, which shoots it.`);
+  }
+} else {
+  const stop = await serveBuild(PORT);
+  try {
+    await shoot(`http://127.0.0.1:${PORT}/`);
+  } finally {
+    stop();
+  }
 }
-const browser = await chromium.launch();
+// Playwright's own Chromium, or the computer's Chrome where that is not installed (npx playwright install).
+const browser = await chromium.launch().catch(() => chromium.launch({ channel: 'chrome' }));
 try {
   const scenes = {
     metropol: lastFrame(join(FOOTAGE, 'scenes', SCENES.metropol.id)),
@@ -352,20 +376,25 @@ try {
       name === 'cabin'
         ? lastFrame(join(FOOTAGE, lang, SCENES.cabin.id))
         : dataUrl(join(FOOTAGE, lang, 'stills', `${name}.png`), 'image/png');
+    const frame = IOS ? IPHONE_FRAME : PLAY_FRAME;
     for (const screen of SCREENS) {
       const caption = CAPTIONS[screen.caption][locale];
       const html =
         screen.scene !== undefined
-          ? scenePage(scenes[screen.scene], drawings, lang, caption)
-          : phonePage(panel(screen.phone), drawings, lang, caption);
-      const file = join(LISTINGS, locale, 'images/phoneScreenshots', screen.file);
-      await render(browser, html, 1920, 1080, file);
+          ? scenePage(scenes[screen.scene], drawings, lang, caption, frame)
+          : phonePage(panel(screen.phone), drawings, lang, caption, frame);
+      const file = IOS ? join(IOS_ART, locale, screen.file) : join(LISTINGS, locale, 'images/phoneScreenshots', screen.file);
+      await render(browser, html, frame.width, frame.height, file, frame.scale);
     }
-    console.log(`Screenshots: ${locale}`);
+    console.log(`Screenshots${IOS ? ' (iPhone)' : ''}: ${locale}`);
   }
-  const feature = join(LISTINGS, 'en-US/images/featureGraphic.jpg');
-  await render(browser, featureGraphicPage(scenes.metropol, drawings), 1024, 500, feature);
-  console.log(`Feature graphic: ${feature}`);
+  if (IOS) {
+    console.log(`The iPhone's screenshots are in ${IOS_ART}`);
+  } else {
+    const feature = join(LISTINGS, 'en-US/images/featureGraphic.jpg');
+    await render(browser, featureGraphicPage(scenes.metropol, drawings), 1024, 500, feature);
+    console.log(`Feature graphic: ${feature}`);
+  }
 } finally {
   await browser.close();
 }

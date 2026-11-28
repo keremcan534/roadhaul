@@ -1,0 +1,87 @@
+# RoadHaul for iPhone: built on Codemagic and uploaded to App Store Connect / TestFlight (docs/RELEASE.md, "The iPhone
+# app"). Started by hand only (no triggering section: pushes, pull requests and tags start nothing).
+# The Xcode project is Capacitor 8's Swift Package Manager one (ios/App/App.xcodeproj, no CocoaPods, no workspace);
+# xcodebuild resolves the packages itself (Capacitor, the plugins in node_modules, Google Mobile Ads, Google UMP).
+workflows:
+  ios-testflight:
+    name: iOS TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      # App Store Connect API key added in Codemagic (Team settings > Integrations > Developer Portal).
+      app_store_connect: codemagic_asc
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.keremcan534.roadhaul
+      vars:
+        # TODO(app-store-id): the app's Apple ID in App Store Connect (App Information > Apple ID, digits only).
+        # Make the app there first (bundle id com.keremcan534.roadhaul), then put its id here.
+        # The build stops at "Check the placeholders" while this is not a number.
+        APP_STORE_APPLE_ID: APP_STORE_APPLE_ID_PLACEHOLDER
+        XCODE_PROJECT: ios/App/App.xcodeproj
+        XCODE_SCHEME: App
+        # The iPhone app's build of the game (vite.config.ts: its licences, AdMob always in).
+        ROADHAUL_PLATFORM: ios
+      node: 22
+      xcode: latest
+    scripts:
+      - name: Check the placeholders
+        script: |
+          set -e
+          case "$APP_STORE_APPLE_ID" in
+            ''|*[!0-9]*)
+              echo "APP_STORE_APPLE_ID in codemagic.yaml is still a placeholder: put the App Store Connect Apple ID there."
+              exit 1 ;;
+          esac
+          # The iPhone app falls back to Google's test ads while its AdMob ids are empty (src/platform/native/iosAdmob.ts).
+          if grep -Eq "^  (appId|interstitial|rewarded): '',$" src/platform/native/iosAdmob.ts; then
+            echo "WARNING: the iOS AdMob ids are still empty in src/platform/native/iosAdmob.ts: this build shows Google's test ads only."
+          fi
+      # The game's build number, as the Android release numbers it (.github/workflows/release.yml): 1000 + main's
+      # commits. Settings and What's New show it, and it picks the store listing's release notes. The App Store's own
+      # build number (CFBundleVersion) is set further down.
+      - name: Number the game's build
+        script: |
+          set -e
+          git fetch --unshallow --quiet 2>/dev/null || true
+          echo "ROADHAUL_VERSION_CODE=$((1000 + $(git rev-list --count HEAD)))" >> "$CM_ENV"
+      - name: Install npm dependencies
+        script: npm ci
+      - name: Typecheck and unit tests
+        script: npm run typecheck && npm test
+      - name: Build the game into the iOS project
+        script: npm run ios
+      - name: Resolve Swift packages
+        script: |
+          xcodebuild -resolvePackageDependencies -project "$CM_BUILD_DIR/$XCODE_PROJECT" -scheme "$XCODE_SCHEME"
+      - name: Set up code signing settings on the Xcode project
+        script: xcode-project use-profiles
+      - name: Build number = latest TestFlight build + 1
+        script: |
+          set -e
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>/dev/null | tail -n 1 | tr -d '[:space:]') || LATEST=""
+          case "$LATEST" in
+            ''|*[!0-9]*)
+              echo "No TestFlight build found yet: this one is build 1."
+              LATEST=0 ;;
+          esac
+          NEXT=$((LATEST + 1))
+          echo "Latest TestFlight build: $LATEST, building $NEXT"
+          # CFBundleVersion is $(CURRENT_PROJECT_VERSION) in Info.plist; the marketing version (package.json) stays as set.
+          sed -i '' -E "s/CURRENT_PROJECT_VERSION = [^;]+;/CURRENT_PROJECT_VERSION = $NEXT;/g" "$CM_BUILD_DIR/$XCODE_PROJECT/project.pbxproj"
+          grep -E "CURRENT_PROJECT_VERSION|MARKETING_VERSION" "$CM_BUILD_DIR/$XCODE_PROJECT/project.pbxproj"
+      - name: Build the ipa
+        script: |
+          xcode-project build-ipa \
+            --project "$CM_BUILD_DIR/$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        submit_to_app_store: false

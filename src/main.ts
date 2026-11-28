@@ -54,7 +54,8 @@ import { chooseQuality, detectQuality, deviceHints, isEntryGpu, qualitySetting }
 import { gpuName } from './platform/browser/gpuName';
 import { loadSettings, saveSettings } from './platform/browser/deviceSettings';
 import { MirroredStorage, restoreMirror, type MirrorFiles } from './platform/native/mirroredStorage';
-import { attachNativeApp, isNativeApp } from './platform/native/nativeApp';
+import { IOS_ADMOB, IOS_ADMOB_TESTING } from './platform/native/iosAdmob';
+import { appPlatform, attachNativeApp, isNativeApp } from './platform/native/nativeApp';
 import { showFatalError, type FatalErrorText } from './platform/browser/fatalError';
 import { Haptics } from './platform/browser/haptics';
 import { shareFileInBrowser } from './platform/browser/fileShare';
@@ -322,10 +323,15 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
   }
 
   const query = new URLSearchParams(window.location.search);
+  // The Android app (Google Play), the iPhone app (the App Store) or a browser: what differs between the stores branches
+  // on it, and the Android app keeps every path it had. `?ios` gives a browser the iPhone app's wording.
+  const platform = appPlatform(window, window.location.search);
+  /** The key of a text that names the phone's store or settings: its iPhone variant (`<key>.ios`) on an iPhone. */
+  const storeText = (key: string): string => (platform === 'ios' ? `${key}.ios` : key);
   const local = browserStorage(window);
   const { persistent } = local;
   // In the Android app the keys that matter are also kept in files that Android's backup carries to the player's
-  // Google account (the cloud save, mirroredStorage.ts).
+  // Google account (the cloud save, mirroredStorage.ts); in the iPhone app, files the phone's own backup keeps.
   const mirrored =
     mirrorFiles !== null && persistent
       ? new MirroredStorage(local.storage, mirrorFiles, (key, error) => logger.warn(`The cloud copy of ${key} was not written.`, error))
@@ -1231,9 +1237,9 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
       });
     },
   });
-  /** Says whether the reminders asked for will come, or that Android's settings hold them back. */
+  /** Says whether the reminders asked for will come, or that the phone's settings hold them back. */
   const toastReminders = (coming: boolean): void => {
-    toasts.show(strings.t(coming ? 'toast.remindersOn' : 'toast.remindersBlocked'), coming ? 'success' : 'warning');
+    toasts.show(strings.t(coming ? 'toast.remindersOn' : storeText('toast.remindersBlocked')), coming ? 'success' : 'warning');
   };
   const offerDailyReward = (): void => {
     const offer = dailyReward.offer;
@@ -2147,14 +2153,23 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
       weather: weatherChoiceFor(weather.held),
       season: season.held ?? 'auto',
       vibration: canVibrate ? settings.vibration : null,
-      cloudSave: mirrored !== null,
+      cloudSave: mirrored === null ? null : platform === 'ios' ? 'ios' : 'android',
       about: {
         version: __APP_VERSION__,
         // In the app, the build says which ads it carries (docs/RELEASE.md): "149" has the game's own, "149-testads"
-        // Google's test ads (they never pay), "149-noads" none. A phone shows at a glance what went to Google Play.
-        build: isNativeApp(window) && __ADS__.mode !== 'live' ? `${__APP_BUILD__}-${__ADS__.mode === 'test' ? 'testads' : 'noads'}` : __APP_BUILD__,
+        // Google's test ads (they never pay), "149-noads" none. A phone shows at a glance what went to Google Play. The
+        // iPhone app always carries ads: its own once their ids are filled in (iosAdmob.ts), Google's test ads before.
+        build: !isNativeApp(window)
+          ? __APP_BUILD__
+          : platform === 'ios'
+            ? IOS_ADMOB_TESTING
+              ? `${__APP_BUILD__}-testads`
+              : __APP_BUILD__
+            : __ADS__.mode !== 'live'
+              ? `${__APP_BUILD__}-${__ADS__.mode === 'test' ? 'testads' : 'noads'}`
+              : __APP_BUILD__,
         privacyUrl: PRIVACY_POLICY_URL,
-        // The Android app hands a link it is sent to to the phone's browser; a browser opens it in a new tab.
+        // The apps hand a link they are sent to to the phone's browser; a browser opens it in a new tab.
         linksInPlace: isNativeApp(window),
       },
     },
@@ -2262,8 +2277,8 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
     onClose: () => settingsDialog.close(),
     },
   );
-  // The shop: Google Play in the Android app (`?store=simulated` in a browser). It opens from the main menu and from a
-  // premium colour in the garage; Settings restore the purchases.
+  // The shop: Google Play in the Android app, the App Store in the iPhone app (`?store=simulated` in a browser). It
+  // opens from the main menu and from a premium colour in the garage; Settings restore the purchases.
   const shop = new ShopDialog(ui, strings, {
     onBuy: (id) => {
       shop.busy = true;
@@ -2311,7 +2326,7 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
     shop.busy = true;
     void monetization.restorePurchases().then((restored) => {
       shop.busy = false;
-      toasts.show(strings.t(restored ? 'shop.restored' : 'shop.restoreFailed'), restored ? 'success' : 'warning');
+      toasts.show(strings.t(restored ? 'shop.restored' : storeText('shop.restoreFailed')), restored ? 'success' : 'warning');
     });
   };
   /** The shop's button and Settings' purchase options, as the store and the ads come up. */
@@ -3219,21 +3234,28 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
   if (isNativeApp(window)) {
     import('./platform/native/capacitorShell')
       .then(({ capacitorShell }) => attachNativeApp(capacitorShell(), { back: goBack, leave: away, returned }))
-      .catch((error: unknown) => logger.error('The Android app shell did not load.', error));
+      .catch((error: unknown) => logger.error('The app shell did not load.', error));
   }
   // Ads and purchases come up after the game has started (their SDKs load late): in the Android app, AdMob when this
-  // build has ads (__ADS__) and Google Play; in a browser, simulated ones when the address asks for them.
+  // build has ads (__ADS__) and Google Play; in the iPhone app, AdMob (its own ids, iosAdmob.ts, with the tracking
+  // question) and the App Store; in a browser, simulated ones when the address asks for them.
   if (isNativeApp(window)) {
-    if (__ADS__.mode !== 'off') {
+    const iphone = platform === 'ios';
+    if (iphone || __ADS__.mode !== 'off') {
       import('./platform/native/admobAds')
         .then(({ admobAds, TEST_AD_UNITS }) =>
           admobAds(
-            __ADS__.mode === 'live' ? { rewarded: __ADS__.rewarded, interstitial: __ADS__.interstitial, testing: false } : TEST_AD_UNITS,
+            iphone
+              ? { rewarded: IOS_ADMOB.rewarded, interstitial: IOS_ADMOB.interstitial, testing: IOS_ADMOB_TESTING }
+              : __ADS__.mode === 'live'
+                ? { rewarded: __ADS__.rewarded, interstitial: __ADS__.interstitial, testing: false }
+                : TEST_AD_UNITS,
             logger.withCategory('Ads'),
             (run, ms) => {
               const timer = window.setTimeout(run, ms);
               return () => window.clearTimeout(timer);
             },
+            iphone,
           ),
         )
         .then((ads) => {
@@ -3245,9 +3267,9 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
     import('./platform/native/inAppReview')
       .then(({ inAppReview }) => review.attach(inAppReview()))
       .catch((error: unknown) => logger.warn('The rating sheet did not load.', error));
-    // Reminders: the phone's own notifications, left with Android as the player goes, once they asked for them.
+    // Reminders: the phone's own notifications, left with the phone as the player goes, once they asked for them.
     import('./platform/native/localNotifications')
-      .then(({ localNotifications }) => localNotifications(strings.t('reminder.channel')))
+      .then(({ localNotifications }) => localNotifications(strings.t('reminder.channel'), iphone))
       .then(async (notifier) => {
         await reminders.attach(notifier, (reminder) => reminderText(strings, reminder), {
           title: strings.t('reminder.updated.title'),
@@ -3256,15 +3278,29 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
         settingsDialog.showReminders(reminders.on);
       })
       .catch((error: unknown) => logger.warn('The reminders did not start.', error));
-    import('./platform/native/playBilling')
-      .then(({ playBilling }) => playBilling(logger.withCategory('Store')))
-      .then(async (store) => {
-        if (store !== null) {
-          await monetization.attachStore(store);
-          showPurchaseOptions();
-        }
-      })
-      .catch((error: unknown) => logger.error('The store did not start.', error));
+    if (iphone) {
+      import('./platform/native/appStoreBilling')
+        .then(({ appStoreBilling }) => appStoreBilling(logger.withCategory('Store')))
+        .then(async (store) => {
+          if (store !== null) {
+            // A purchase made outside the purchase sheet (Ask to Buy, a payment checked later, a refund): read again.
+            store.onChange(() => void monetization.readOwned());
+            await monetization.attachStore(store);
+            showPurchaseOptions();
+          }
+        })
+        .catch((error: unknown) => logger.error('The store did not start.', error));
+    } else {
+      import('./platform/native/playBilling')
+        .then(({ playBilling }) => playBilling(logger.withCategory('Store')))
+        .then(async (store) => {
+          if (store !== null) {
+            await monetization.attachStore(store);
+            showPurchaseOptions();
+          }
+        })
+        .catch((error: unknown) => logger.error('The store did not start.', error));
+    }
   } else {
     const simulated = requestedSimulations(query);
     if (simulated.ads) {
@@ -3901,7 +3937,8 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
   /**
    * The player's frame rate (Settings): the loop's cap (none for `max`) and the dynamic resolution's target under it;
    * in the Android app the screen's refresh rate asked for too, the fastest its screen has for `max` (90, 120 Hz…),
-   * 60 Hz otherwise (30 frames a second on a 60 Hz screen: every other one).
+   * 60 Hz otherwise (30 frames a second on a 60 Hz screen: every other one). The iPhone app has no such plugin: its
+   * web view draws at up to 60 frames a second.
    */
   const applyFrameRate = (choice: FrameRateChoice): void => {
     const cap = frameRateCap(choice);
@@ -3909,7 +3946,7 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
     framePacing.setCeiling(cap);
     loop.maxFramesPerSecond = framePacing.cap;
     adaptiveResolution.setFrameCap(framePacing.steadyCap);
-    if (isNativeApp(window)) {
+    if (isNativeApp(window) && platform !== 'ios') {
       void import('./platform/native/displayRate').then(({ preferRefreshRate }) => preferRefreshRate(cap === 0 ? 240 : 60));
     }
   };
@@ -3966,7 +4003,8 @@ function fatalText(strings: Strings, error: unknown): FatalErrorText {
   const noWebgl = error instanceof Error && /webgl/i.test(error.message);
   return {
     title: strings.t('crash.title'),
-    note: strings.t(noWebgl ? 'boot.noWebgl' : 'crash.note'),
+    // On an iPhone (or with `?ios`), the words for its software rather than Android's web view.
+    note: strings.t(noWebgl ? (appPlatform(window, window.location.search) === 'ios' ? 'boot.noWebgl.ios' : 'boot.noWebgl') : 'crash.note'),
     restart: strings.t('crash.restart'),
   };
 }

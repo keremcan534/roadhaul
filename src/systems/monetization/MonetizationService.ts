@@ -137,7 +137,7 @@ export class MonetizationService implements PremiumPaintSource {
   /** The platform's store, once its SDK is up: what the player owns is read from it again. */
   attachStore(store: PurchaseStore): Promise<boolean> {
     this.store = store;
-    return this.restorePurchases();
+    return this.readOwned();
   }
 
   // ---- What the player owns ----
@@ -219,8 +219,29 @@ export class MonetizationService implements PremiumPaintSource {
     }
   }
 
-  /** Reads what the player owns from the store again (at start, and Settings' "Restore purchases"): false offline. */
+  /**
+   * The player's "Restore purchases" (Settings, the shop): the store brings its record up to date with the player's
+   * account where it keeps one that can fall behind (the App Store's sync, which may ask them to sign in), then what
+   * they own is read from it again. False offline, or when the store could not be brought up to date.
+   */
   async restorePurchases(): Promise<boolean> {
+    if (!this.store.enabled) {
+      return false;
+    }
+    if (this.store.sync !== undefined) {
+      try {
+        await this.store.sync();
+      } catch (error) {
+        this.logger.warn('The store could not bring the purchases up to date.', error);
+        return false;
+      }
+    }
+    return this.readOwned();
+  }
+
+  /** Reads what the player owns from the store again (at start, on the player's restore, and as a purchase made
+   *  outside the game comes in): false offline. */
+  async readOwned(): Promise<boolean> {
     if (!this.store.enabled) {
       return false;
     }

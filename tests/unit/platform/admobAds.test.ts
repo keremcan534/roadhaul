@@ -13,6 +13,8 @@ const plugin = vi.hoisted(() => {
       privacyOptionsRequirementStatus: 'NOT_REQUIRED',
     } as Record<string, unknown>,
     afterForm: null as Record<string, unknown> | null,
+    /** App Tracking Transparency's status (iOS), or null when asking for it fails. */
+    tracking: 'notDetermined' as string | null,
     calls: [] as string[],
     failLoads: 0,
     /** Settles the rewarded ad's show call: with the reward, or with a refusal. */
@@ -26,6 +28,7 @@ const plugin = vi.hoisted(() => {
         privacyOptionsRequirementStatus: 'NOT_REQUIRED',
       };
       state.afterForm = null;
+      state.tracking = 'notDetermined';
       state.calls = [];
       state.failLoads = 0;
       state.showRewarded = null;
@@ -64,6 +67,15 @@ vi.mock('@capacitor-community/admob', async (importActual) => {
       },
       showPrivacyOptionsForm: () => {
         plugin.calls.push('showPrivacyOptionsForm');
+        return Promise.resolve();
+      },
+      trackingAuthorizationStatus: () => {
+        plugin.calls.push('trackingAuthorizationStatus');
+        return plugin.tracking === null ? Promise.reject(new Error('Not available')) : Promise.resolve({ status: plugin.tracking });
+      },
+      requestTrackingAuthorization: () => {
+        plugin.calls.push('requestTrackingAuthorization');
+        plugin.tracking = 'denied';
         return Promise.resolve();
       },
       initialize: () => {
@@ -154,6 +166,49 @@ describe('admobAds', () => {
     expect(ads.enabled).toBe(true);
     expect(ads.rewardedReady()).toBe(true);
     expect(ads.privacyOptionsRequired()).toBe(true);
+  });
+
+  it('on the iPhone asks the tracking question once, after the consent and before the ads start', async () => {
+    plugin.consent = { status: 'REQUIRED', isConsentFormAvailable: true, canRequestAds: false, privacyOptionsRequirementStatus: 'REQUIRED' };
+    plugin.afterForm = { status: 'OBTAINED', canRequestAds: true, privacyOptionsRequirementStatus: 'REQUIRED' };
+
+    const ads = await startAds(TEST_AD_UNITS, new MemoryLogger(), schedule, true);
+    await settle();
+
+    expect(plugin.calls).toEqual([
+      'requestConsentInfo',
+      'showConsentForm',
+      'trackingAuthorizationStatus',
+      'requestTrackingAuthorization',
+      'initialize',
+      'prepareRewardVideoAd',
+      'prepareInterstitial',
+    ]);
+    // A no to tracking still lets ads come.
+    expect(ads.rewardedReady()).toBe(true);
+
+    // Answered already: not asked again.
+    plugin.reset();
+    plugin.tracking = 'denied';
+    await startAds(TEST_AD_UNITS, new MemoryLogger(), schedule, true);
+    expect(plugin.calls.slice(0, 3)).toEqual(['requestConsentInfo', 'trackingAuthorizationStatus', 'initialize']);
+
+    // No tracking question to be had: the ads start without it.
+    plugin.reset();
+    plugin.tracking = null;
+    expect((await startAds(TEST_AD_UNITS, new MemoryLogger(), schedule, true)).enabled).toBe(true);
+    expect(plugin.calls.slice(0, 3)).toEqual(['requestConsentInfo', 'trackingAuthorizationStatus', 'initialize']);
+  });
+
+  it('asks no tracking question without the consent ads need, nor in the Android app', async () => {
+    plugin.consent = { status: 'REQUIRED', isConsentFormAvailable: false, canRequestAds: false, privacyOptionsRequirementStatus: 'UNKNOWN' };
+    await startAds(TEST_AD_UNITS, new MemoryLogger(), schedule, true);
+    expect(plugin.calls).toEqual(['requestConsentInfo']);
+
+    plugin.reset();
+    await admobAds();
+    expect(plugin.calls).not.toContain('trackingAuthorizationStatus');
+    expect(plugin.calls).not.toContain('requestTrackingAuthorization');
   });
 
   it('starts no ads without the consent they need', async () => {

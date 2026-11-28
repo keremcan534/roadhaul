@@ -32,3 +32,11 @@ store-video/
 
 # The mobile performance run's results (scripts/perfRun.mjs)
 perf-results/
+
+# iOS builds (Codemagic: xcode-project build-ipa writes build/ios/ipa and build/ios/xcarchive)
+/build/
+*.ipa
+*.dSYM.zip
+
+# The App Store's screenshots (node scripts/storeArt.mjs ios), uploaded by hand
+store-art/

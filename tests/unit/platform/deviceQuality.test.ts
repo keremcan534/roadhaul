@@ -129,4 +129,16 @@ describe('deviceHints', () => {
     expect(deviceHints(android, 'Mali-G57').gpu).toBe('Mali-G57');
     expect(deviceHints(desktop)).toEqual({ cores: undefined, memoryGb: undefined, mobile: false });
   });
+
+  it("does not count an iPhone's cores (WebKit rounds them): it gets a phone's preset, as an iPad or a Mac keep theirs", () => {
+    const iphoneApp = {
+      hardwareConcurrency: 4,
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+    };
+    const mac = { hardwareConcurrency: 8, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15' };
+
+    expect(deviceHints(iphoneApp, 'Apple GPU')).toEqual({ cores: undefined, memoryGb: undefined, mobile: true, gpu: 'Apple GPU' });
+    expect(detectQuality(deviceHints(iphoneApp, 'Apple GPU'))).toBe('medium');
+    expect(deviceHints(mac).cores).toBe(8);
+  });
 });

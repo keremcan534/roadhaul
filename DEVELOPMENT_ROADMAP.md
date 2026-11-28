@@ -714,3 +714,21 @@ The owner: more to do on the road ("etrafta yapacak işler"). Now and then someo
 |---|---|---|
 | Hitchhikers | ✅ | `HitchhikerService`, `hitchhike.ts`, `HitchhikerView`, `HitchChip` |
 | Not yet | ⏳ | A rider's chatter on the way, a sign with the town's name, more than one rider, riders in the save |
+
+### The iPhone app (between steps 28 and 29)
+
+The owner (2026-11-28): RoadHaul on the App Store, code only. Capacitor 8's iOS project with Swift packages (`ios/`), the
+same game and the same six one-time products, through the App Store; Android keeps every path it had (docs/RELEASE.md,
+"The iPhone app").
+
+| Item | State | Notes |
+|---|---|---|
+| Xcode project, icon, launch image, Info.plist in ten languages | ✅ | `ios/`, `scripts/ios-assets.mjs`, `scripts/ios-plist.mjs`: iPhone only, landscape, iOS 16.4 (ES2022's static blocks, as the page checks) |
+| App Store purchases | ✅ | `appStoreBilling.ts`: StoreKit's current entitlements, "Restore purchases" syncs first (`PurchaseStore.sync`), purchases made outside the game read again |
+| Ads | ✅ | `iosAdmob.ts` (Google's iOS test ids until the game's own are filled in), consent, then the tracking question, then the SDK (`admobAds.ts`) |
+| Reminders, rating sheet, photo sharing, cloud save | ✅ | No channels and no update notice on iOS; the rating sheet is the App Store's; the mirror files ride in the phone's backup |
+| Store wording | ✅ | `<key>.ios` texts where Android or Google Play is named; `?ios` shows them in a browser |
+| Quality preset | ✅ | WebKit rounds the core count, so an iPhone counts as an unknown phone: medium; the 1.5 pixel-ratio cap holds on 3x screens |
+| Codemagic → TestFlight | ✅ | `codemagic.yaml`, `ios-testflight`, by hand; the App Store Apple ID is a placeholder |
+| App Store screenshots | ✅ | `node scripts/storeArt.mjs ios`: 2796 × 1290 from the Google Play footage, into `store-art/ios` (not in git) |
+| Not yet | ⏳ | Built and tried on an iPhone; the game's own iOS AdMob ids; the products and the listing in App Store Connect |

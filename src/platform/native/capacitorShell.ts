@@ -2,9 +2,9 @@ import { App } from '@capacitor/app';
 import type { NativeAppShell } from './nativeApp';
 
 /**
- * The Android app around the game, through Capacitor's App plugin. The
- * entry point loads this module only inside the app (isNativeApp), so the
- * web build does not download it.
+ * The app around the game, through Capacitor's App plugin. The entry point
+ * loads this module only inside the apps (isNativeApp), so the web build does
+ * not download it. An iPhone has no back button: its listener never hears one.
  */
 export function capacitorShell(): NativeAppShell {
   return {

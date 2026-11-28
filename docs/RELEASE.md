@@ -318,3 +318,25 @@ androidx.room.RoomDatabase { <init>(); }` at least), and this check.
 - For the next release: bump the version, update the notes, build, upload. `scripts/storeVideo.mjs` shoots and cuts the
   trailers again from the new build (it needs Google Chrome and ffmpeg with libx264; see the script's header). `scripts/storeArt.mjs` redraws the
   screenshots and the feature graphic if the game's look has changed.
+
+## The iPhone app
+
+The same game on the App Store, built from this repository by Codemagic (`codemagic.yaml`) and sent to TestFlight.
+Android's paths stay as they were: what differs is chosen by `appPlatform` (`src/platform/native/nativeApp.ts`), and
+`?ios` in a browser shows the iPhone app's wording.
+
+| Needed by the App Store | Where | Notes |
+|---|---|---|
+| The Xcode project | `ios/App/App.xcodeproj` | Capacitor 8 with Swift Package Manager (no CocoaPods). Bundle id `com.keremcan534.roadhaul`, iPhone only, landscape, iOS 16.4 or later (the first whose web view runs the game's JavaScript). `npm run ios` builds the game and copies it in (`npx cap sync ios`). |
+| Icon and launch image | `ios/App/App/Assets.xcassets` | `node scripts/ios-assets.mjs <icon.png>`: the Google Play listing's 1024 px icon (`googleplayapi/tools/icons/roadhaul/store-icon-1024.png`), without an alpha channel, and the icon on the splash colour. |
+| Info.plist and its texts | `ios/App/App/Info.plist`, `ios/App/App/<lang>.lproj/InfoPlist.strings` | `node scripts/ios-plist.mjs` (again after changing the AdMob app id or the version): the AdMob app id, Google's SKAdNetwork list, the tracking and photo-library questions in the ten languages, no export-compliance question. |
+| In-app purchases | `src/data/config/products.ts`, `src/platform/native/appStoreBilling.ts` | The same six product ids as on Google Play, each a **Non-Consumable** in App Store Connect (`road_pass` too: not a subscription). Prices as on Google Play ($0.99, $0.49, $0.49, $0.49, $1.49, $0.69). "Restore purchases" (Settings, the shop) asks the App Store to sync first. |
+| Ads | `src/platform/native/iosAdmob.ts` | The iPhone app always carries AdMob. Until its own ids are filled in (a "RoadHaul" iOS app in AdMob, with a rewarded and an interstitial unit; then `node scripts/ios-plist.mjs`) it shows Google's test ads, and Settings shows the build as `-testads`. Consent first, then the tracking question, then the ads. App Store Connect's privacy answers must then say what AdMob collects (identifiers, usage and diagnostics data, for third-party advertising), and that the app tracks once the player allows it. |
+| Screenshots | `store-art/ios/<locale>/` (not in git) | `node scripts/storeArt.mjs ios`: the Google Play pictures at 2796 × 1290 (the 6.9" iPhone on its side), from the footage Google Play's run shot (`store-video/screens`). |
+| Privacy policy | https://keremcan534.github.io/roadhaul/privacy.html | The same page. |
+
+Before the first build: make the app in App Store Connect with the bundle id above, put its Apple ID (digits) in
+`codemagic.yaml` (`APP_STORE_APPLE_ID`, the build stops while it is a placeholder), and add the App Store Connect API key
+to Codemagic as the integration `codemagic_asc`. Then start the `ios-testflight` workflow by hand: it numbers the
+game's build as the Android release does, runs the typecheck and the unit tests, builds, takes the next TestFlight
+build number and uploads.

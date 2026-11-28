@@ -427,6 +427,38 @@ describe('purchases', () => {
     expect(await oneByOne.monetization.buy('supporter_pack')).toBe('failed');
   });
 
+  it("are brought up to date by the store first on the player's restore, where it keeps a copy that can fall behind", async () => {
+    const context = setup();
+    await context.monetization.attachStore(context.store);
+    expect(await context.monetization.restorePurchases()).toBe(true);
+
+    const synced: string[] = [];
+    const appStore = Object.assign(new FakeStore(), {
+      sync(this: FakeStore) {
+        synced.push('sync');
+        this.receipts.push('designs_neon');
+        return Promise.resolve();
+      },
+    });
+    const iphone = setup();
+    await iphone.monetization.attachStore(appStore);
+    expect(synced).toEqual([]);
+    expect(iphone.monetization.owns('designs_neon')).toBe(false);
+
+    expect(await iphone.monetization.restorePurchases()).toBe(true);
+    expect(synced).toEqual(['sync']);
+    expect(iphone.monetization.owns('designs_neon')).toBe(true);
+
+    // The sync refused (not signed in, offline): nothing read, and the player is told.
+    appStore.sync = () => Promise.reject(new Error('Not signed in'));
+    expect(await iphone.monetization.restorePurchases()).toBe(false);
+    expect(iphone.monetization.owns('designs_neon')).toBe(true);
+    // A purchase made outside the game comes in without a sync.
+    appStore.receipts.push('road_pass');
+    expect(await iphone.monetization.readOwned()).toBe(true);
+    expect(iphone.monetization.owns('road_pass')).toBe(true);
+  });
+
   it('are refused without a store', async () => {
     const context = setup();
     expect(context.monetization.storeEnabled).toBe(false);

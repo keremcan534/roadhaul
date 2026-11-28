@@ -1,0 +1,4 @@
+/* RoadHaul: the home-screen name and the system questions (written by scripts/ios-plist.mjs) */
+CFBundleDisplayName = "RoadHaul";
+NSPhotoLibraryAddUsageDescription = "Salva na sua fototeca as imagens que você tira no modo foto.";
+NSUserTrackingUsageDescription = "Se você permitir o rastreamento, os anúncios do jogo combinarão mais com você. O jogo é o mesmo nos dois casos.";

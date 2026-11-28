@@ -11,7 +11,7 @@ export type FileHandedOn = 'shared' | 'cancelled';
  * clears the cache too), and handed to Android's share sheet
  * (@capacitor/share), where the player saves it (a picture to the gallery, a
  * backup to their files or a drive) or sends it on. The entry point loads
- * this module only in the Android app, and only when a file is first shared.
+ * this module only in the apps (the iPhone app's share sheet the same way), and only when a file is first shared.
  */
 export async function shareFileInApp(file: Blob, fileName: string, folder: string, text: string, sheetTitle: string): Promise<FileHandedOn> {
   await Filesystem.rmdir({ path: folder, directory: Directory.Cache, recursive: true }).catch(() => undefined);

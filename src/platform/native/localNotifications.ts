@@ -14,14 +14,21 @@ const UpdateNoticeNative = registerPlugin<UpdateNoticePlugin>('UpdateNotice');
 const CHANNEL_ID = 'reminders';
 
 /**
- * The phone's own notifications in the Android app (@capacitor/local-notifications), for ReminderService: left with
- * Android's alarm service, shown at their time with the game closed, nothing sent anywhere. Inexact alarms: the app
- * asks for no exact-alarm permission, and a reminder may come a few minutes late. The entry point loads this module only
- * in the Android app. `channelName` names the channel in the player's language. The update notice goes on the same
- * channel: its words are left with the app's own plugin, shown by its receiver once Google Play has updated the game.
+ * The phone's own notifications in the apps (@capacitor/local-notifications), for ReminderService: left with the
+ * phone's own scheduler (Android's alarm service), shown at their time with the game closed, nothing sent anywhere.
+ * Inexact alarms: the app asks for no exact-alarm permission, and a reminder may come a few minutes late. The entry
+ * point loads this module only in the apps. `channelName` names the channel in the player's language. The update notice
+ * goes on the same channel: its words are left with the app's own plugin, shown by its receiver once Google Play has
+ * updated the game.
+ *
+ * `ios`: the iPhone app. iOS asks the player the first time reminders are turned on (as Android 13 does), has no
+ * channels, and no update notice: there is no receiver to show it once the App Store has updated the game, so it is
+ * never left with the phone.
  */
-export async function localNotifications(channelName: string): Promise<LocalNotifier> {
-  await LocalNotifications.createChannel({ id: CHANNEL_ID, name: channelName, importance: 3, visibility: 1 });
+export async function localNotifications(channelName: string, ios = false): Promise<LocalNotifier> {
+  if (!ios) {
+    await LocalNotifications.createChannel({ id: CHANNEL_ID, name: channelName, importance: 3, visibility: 1 });
+  }
   return {
     permission: async () => permissionOf((await LocalNotifications.checkPermissions()).display),
     requestPermission: async () => permissionOf((await LocalNotifications.requestPermissions()).display),
@@ -45,7 +52,9 @@ export async function localNotifications(channelName: string): Promise<LocalNoti
     },
     cancelAll: () => LocalNotifications.cancelAll(),
     armUpdateNotice: (notice: UpdateNotice | null) =>
-      notice === null
+      ios
+        ? Promise.resolve()
+        : notice === null
         ? UpdateNoticeNative.disarm()
         : UpdateNoticeNative.arm({ title: notice.title, body: notice.body, channelId: CHANNEL_ID, channelName }),
   };

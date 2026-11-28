@@ -2,9 +2,10 @@ import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import type { MirrorFiles } from './mirroredStorage';
 
 /**
- * The mirror's files in the Android app: `files/roadhaul/` in the app's own storage (@capacitor/filesystem's Data
- * directory), the folder Android's backup rules carry (res/xml/data_extraction_rules.xml, backup_rules.xml). The
- * entry point loads this module only in the Android app.
+ * The mirror's files in the apps: `roadhaul/` in the app's own storage (@capacitor/filesystem's Data directory). In
+ * the Android app that is `files/roadhaul/`, the folder Android's backup rules carry (res/xml/data_extraction_rules.xml,
+ * backup_rules.xml); in the iPhone app it is in the app's Documents, which the phone's own backup keeps. The entry
+ * point loads this module only in the apps.
  */
 const FOLDER = 'roadhaul';
 

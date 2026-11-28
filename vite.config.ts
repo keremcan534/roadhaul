@@ -6,8 +6,9 @@ const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.met
 
 /**
  * The ads this build shows (docs/RELEASE.md), from ROADHAUL_ADS: `off` (the default), none; `test`, Google's test
- * ads; `live`, the game's own AdMob ad units (ROADHAUL_ADMOB_REWARDED_ID, ROADHAUL_ADMOB_INTERSTITIAL_ID). Only the
- * Android app shows ads; capacitor.config.js reads the same switch to put the AdMob plugin in it.
+ * ads; `live`, the game's own AdMob ad units (ROADHAUL_ADMOB_REWARDED_ID, ROADHAUL_ADMOB_INTERSTITIAL_ID). It is the
+ * Android app's switch; capacitor.config.js reads it too to put the AdMob plugin in it. The iPhone app always shows
+ * ads, with the ids in src/platform/native/iosAdmob.ts, whatever this says.
  */
 function adsBuild(): { readonly mode: 'off' | 'test' | 'live'; readonly rewarded: string; readonly interstitial: string } {
   const mode = process.env.ROADHAUL_ADS || 'off';
@@ -90,15 +91,22 @@ function releaseHistory(build: string): { build: string; notes: Record<string, s
   });
 }
 
-/** The packages the game ships (to the browser and in the Android app): their licences go with it. */
+/**
+ * The app this build goes into: ROADHAUL_PLATFORM=ios for the iPhone app (codemagic.yaml sets it), which always carries
+ * AdMob (src/platform/native/iosAdmob.ts) whatever ROADHAUL_ADS says; anything else builds the Android app's game, and
+ * the web game.
+ */
+const IOS = process.env.ROADHAUL_PLATFORM === 'ios';
+
+/** The packages the game ships (to the browser and in the app): their licences go with it. */
 const SHIPPED_PACKAGES = [
   'three',
   '@capacitor/core',
   '@capacitor/app',
-  '@capacitor/android',
+  IOS ? '@capacitor/ios' : '@capacitor/android',
   '@capgo/native-purchases',
   '@capacitor/local-notifications',
-  ...(ADS.mode === 'off' ? [] : ['@capacitor-community/admob']),
+  ...(ADS.mode === 'off' && !IOS ? [] : ['@capacitor-community/admob']),
 ];
 
 /**
@@ -123,14 +131,22 @@ function openSourceLicenses(): Plugin {
       "The engine's sound\n\n" +
         'Made from "Diesel Truck Idling Front" by ibirdfilm, https://freesound.org/people/ibirdfilm/sounds/128160/, ' +
         'dedicated to the public domain (CC0 1.0): https://creativecommons.org/publicdomain/zero/1.0/',
-      'AndroidX and Guava (the Android app)\n\n' +
-        'The Android app also contains AndroidX libraries, Copyright The Android Open Source Project, and Guava, ' +
-        'Copyright The Guava Authors, licensed under the Apache License, Version 2.0: ' +
-        'https://www.apache.org/licenses/LICENSE-2.0',
-      "Google's libraries (the Android app)\n\n" +
-        `The Android app also contains the Google Play Billing Library${ADS.mode === 'off' ? '' : ', the Google Mobile Ads SDK and the User Messaging Platform SDK'}, ` +
-        'Copyright Google LLC, licensed under the Android Software Development Kit License Agreement: ' +
-        'https://developer.android.com/studio/terms',
+      ...(IOS
+        ? [
+            "Google's libraries (the iPhone app)\n\n" +
+              'The iPhone app also contains the Google Mobile Ads SDK and the User Messaging Platform SDK, Copyright ' +
+              "Google LLC, used under Google's terms for them.",
+          ]
+        : [
+            'AndroidX and Guava (the Android app)\n\n' +
+              'The Android app also contains AndroidX libraries, Copyright The Android Open Source Project, and Guava, ' +
+              'Copyright The Guava Authors, licensed under the Apache License, Version 2.0: ' +
+              'https://www.apache.org/licenses/LICENSE-2.0',
+            "Google's libraries (the Android app)\n\n" +
+              `The Android app also contains the Google Play Billing Library${ADS.mode === 'off' ? '' : ', the Google Mobile Ads SDK and the User Messaging Platform SDK'}, ` +
+              'Copyright Google LLC, licensed under the Android Software Development Kit License Agreement: ' +
+              'https://developer.android.com/studio/terms',
+          ]),
     );
     return `${parts.join(`\n\n${'—'.repeat(24)}\n\n`)}\n`;
   };

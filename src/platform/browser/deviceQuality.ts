@@ -82,9 +82,18 @@ export interface NavigatorHints {
   readonly userAgent: string;
 }
 
+/**
+ * An iPhone or an iPod touch (the iPhone app, and every browser on one: all are WebKit). WebKit rounds
+ * navigator.hardwareConcurrency to a few fixed values against fingerprinting, so there it does not count the cores: an
+ * iPhone's six would read as four, the low preset's mark, on every model. Its cores count as unknown there instead,
+ * and an iPhone gets a phone's preset, medium (the player can pick another in Settings). The GPU's name tells nothing
+ * either ("Apple GPU").
+ */
+const IPHONE = /\b(?:iPhone|iPod)\b/;
+
 /** The hints of the browser this runs in, with the GPU's name where it was to be had (gpuName.ts). */
 export function deviceHints(navigator: NavigatorHints, gpu?: string): DeviceHints {
-  const cores = navigator.hardwareConcurrency ?? 0;
+  const cores = IPHONE.test(navigator.userAgent) ? 0 : (navigator.hardwareConcurrency ?? 0);
   return {
     cores: cores > 0 ? cores : undefined,
     memoryGb: navigator.deviceMemory,

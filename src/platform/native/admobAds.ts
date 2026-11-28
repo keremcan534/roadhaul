@@ -39,14 +39,17 @@ const RETRY_LONGEST_MS = 10 * 60_000;
 const REWARD_GRACE_MS = 1000;
 
 /**
- * AdMob in the Android app (@capacitor-community/admob), for MonetizationService. It asks for the consent the law
- * asks for first (Google's consent form, in the EEA and the UK), starts the ads SDK only once ads may be requested,
- * and keeps a rewarded ad and an interstitial loaded, asking again after each is shown or fails to load.
+ * AdMob in the apps (@capacitor-community/admob), for MonetizationService. It asks for the consent the law asks for
+ * first (Google's consent form, in the EEA and the UK), starts the ads SDK only once ads may be requested, and keeps a
+ * rewarded ad and an interstitial loaded, asking again after each is shown or fails to load. With `askTracking` (the
+ * iPhone app), App Tracking Transparency's question comes between the two, once (iOS remembers the answer): no ad is
+ * asked for before both are settled, and a no still lets ads come, without the device's advertising id.
  *
- * The entry point loads this module only in the Android app with ads switched on (ROADHAUL_ADS, docs/RELEASE.md).
+ * The entry point loads this module in the Android app with ads switched on (ROADHAUL_ADS, docs/RELEASE.md), and in
+ * the iPhone app (its ids: iosAdmob.ts).
  */
-export async function admobAds(units: AdUnits, logger: Logger, schedule: Schedule): Promise<AdService> {
-  const ads = new AdMobAds(units, logger, schedule);
+export async function admobAds(units: AdUnits, logger: Logger, schedule: Schedule, askTracking = false): Promise<AdService> {
+  const ads = new AdMobAds(units, logger, schedule, askTracking);
   await ads.start();
   return ads;
 }
@@ -65,6 +68,7 @@ class AdMobAds implements AdService {
     private readonly units: AdUnits,
     private readonly logger: Logger,
     private readonly schedule: Schedule,
+    private readonly askTracking: boolean,
   ) {}
 
   async start(): Promise<void> {
@@ -78,6 +82,9 @@ class AdMobAds implements AdService {
     if (!(await this.gatherConsent())) {
       this.logger.info('Ads may not be requested (no consent yet): none this time.');
       return;
+    }
+    if (this.askTracking) {
+      await this.askAboutTracking();
     }
     await AdMob.initialize({ initializeForTesting: this.units.testing, maxAdContentRating: MaxAdContentRating.ParentalGuidance });
     this.load('rewarded');
@@ -181,6 +188,17 @@ class AdMobAds implements AdService {
     } catch (error) {
       this.logger.warn('The ad consent could not be asked for.', error);
       return false;
+    }
+  }
+
+  /** App Tracking Transparency's question (iOS), when the player has not answered it yet; their answer stands either way. */
+  private async askAboutTracking(): Promise<void> {
+    try {
+      if ((await AdMob.trackingAuthorizationStatus()).status === 'notDetermined') {
+        await AdMob.requestTrackingAuthorization();
+      }
+    } catch (error) {
+      this.logger.warn('The tracking question could not be asked: ads without the advertising id.', error);
     }
   }
 
