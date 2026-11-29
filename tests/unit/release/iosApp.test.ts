@@ -186,6 +186,41 @@ describe("the iPhone app's Codemagic workflow", () => {
     expect(yaml).not.toMatch(/pod install|--workspace/);
   });
 
+  it('records the review video on a simulator, unsigned, with the demo tour, publishing nothing', () => {
+    const at = yaml.search(/^ {2}ios-sim-video:$/m);
+    expect(at).toBeGreaterThan(0);
+    const flow = yaml.slice(at);
+    // The last workflow in the file: everything after its name is its own.
+    expect(flow.slice(flow.indexOf('\n'))).not.toMatch(/^ {2}[\w-]+:$/m);
+    for (const line of [
+      'instance_type: mac_mini_m2',
+      `BUNDLE_ID: ${BUNDLE_ID}`,
+      'ROADHAUL_PLATFORM: ios',
+      'node: 22',
+      'xcode: latest',
+      'npm ci',
+      'VITE_DEMO_TOUR=1 npm run ios',
+      '-sdk iphonesimulator',
+      'CODE_SIGNING_ALLOWED=NO',
+      'xcrun simctl bootstatus',
+      'recordVideo',
+      'kill -INT',
+      'roadhaul-review.mp4',
+    ]) {
+      expect(flow, line).toContain(line);
+    }
+    for (const line of ['ios_signing', 'publishing:', 'app_store_connect', 'integrations:', 'triggering:']) {
+      expect(flow, line).not.toContain(line);
+    }
+    // Store builds stay tour-free: only this workflow sets the switch, and every build checks it (scripts/check-tour.mjs).
+    expect(yaml.split('\n').filter((line) => !line.trim().startsWith('#') && line.includes('VITE_DEMO_TOUR'))).toEqual([
+      '        script: VITE_DEMO_TOUR=1 npm run ios',
+    ]);
+    expect(read('/package.json')).toMatch(/"build": "vite build && node scripts\/check-tour\.mjs"/);
+    // The TestFlight workflow keeps its own test run.
+    expect(yaml.slice(0, at)).toContain('npm test -- --testTimeout=120000');
+  });
+
   it('stops while the App Store Apple ID is a placeholder, and warns while the AdMob ids are', () => {
     expect(yaml).toMatch(/APP_STORE_APPLE_ID: (APP_STORE_APPLE_ID_PLACEHOLDER|\d+)\n/);
     expect(yaml).toContain("grep -Eq \"^  (appId|interstitial|rewarded): '',$\" src/platform/native/iosAdmob.ts");

@@ -340,3 +340,13 @@ Before the first build: the app's Apple ID in App Store Connect is in `codemagic
 to Codemagic as the integration `codemagic_asc`. Then start the `ios-testflight` workflow by hand: it numbers the
 game's build as the Android release does, runs the typecheck and the unit tests, builds, takes the next TestFlight
 build number and uploads.
+
+App Review's screen recording (from launch through the usual play): start the `ios-sim-video` workflow by hand. It
+builds the game with `VITE_DEMO_TOUR=1`, which compiles in a tour (`src/ui/debug/demoTour.ts`) that plays it with
+real touches: a company founded under the suggested name, the first contract, the drive to the pickup with the
+on-screen wheel and pedals, the bay and the loading, on toward the delivery, the map, the main menu through the pause
+menu, the shop (no products on a simulator: it says the store is unavailable) and Settings. It builds an unsigned
+Debug app for the simulator, records the newest iPhone Pro simulator (a first start draws at the low preset), turns
+the recording upright if it came out on its side, and keeps `roadhaul-review.mp4` (the simulator's own recording as
+`roadhaul-review-raw.mp4`) and screenshots as artifacts; nothing is signed or uploaded. Store builds never contain
+the tour: `npm run build` fails if one does (`scripts/check-tour.mjs`).

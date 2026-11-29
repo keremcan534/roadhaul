@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node scripts/check-tour.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "test": "vitest run",

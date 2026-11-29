@@ -98,6 +98,13 @@ function releaseHistory(build: string): { build: string; notes: Record<string, s
  */
 const IOS = process.env.ROADHAUL_PLATFORM === 'ios';
 
+/**
+ * The App Review video's build only (codemagic.yaml, ios-sim-video): VITE_DEMO_TOUR=1 compiles in the tour that plays
+ * the game after launch (src/ui/debug/demoTour.ts). Every other build gets the literal false and no tour code
+ * (scripts/check-tour.mjs checks dist after every build).
+ */
+const DEMO_TOUR = process.env.VITE_DEMO_TOUR === '1';
+
 /** The packages the game ships (to the browser and in the app): their licences go with it. */
 const SHIPPED_PACKAGES = [
   'three',
@@ -194,6 +201,7 @@ export default defineConfig({
     __RELEASE_NOTES__: JSON.stringify(releaseNotes(BUILD)),
     __RELEASE_HISTORY__: JSON.stringify(releaseHistory(BUILD)),
     __ADS__: JSON.stringify(ADS),
+    __DEMO_TOUR__: JSON.stringify(DEMO_TOUR),
   },
   plugins: [openSourceLicenses(), buildInfo()],
   // android/ holds copies of the build and Gradle's output: the dev server neither scans nor watches them.

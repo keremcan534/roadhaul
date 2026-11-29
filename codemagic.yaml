@@ -85,3 +85,156 @@ workflows:
         auth: integration
         submit_to_testflight: true
         submit_to_app_store: false
+
+  # App Review asks for a screen recording from launch through the usual flow; this records the iOS Simulator.
+  # Started by hand only; no signing, no App Store Connect, nothing published (the video and screenshots are artifacts).
+  # The game is built with VITE_DEMO_TOUR=1, which compiles in src/ui/debug/demoTour.ts: once the main menu is up (and
+  # the ads' consent / tracking questions are done, ~10 s at most) it founds a company, takes the first contract, drives
+  # to the pickup with the on-screen wheel and pedals, parks in the bay and loads, drives on toward the delivery, opens
+  # the map, goes to the main menu through the pause menu, opens the shop and Settings, and ends on the main menu, with
+  # a circle on every touch (~100 s). A first start draws at the low preset there. Store builds never contain it
+  # (scripts/check-tour.mjs). On the simulator Google serves test ads only; the tour never opens an ad or buys anything.
+  ios-sim-video:
+    name: iOS Simulator review video
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      vars:
+        BUNDLE_ID: com.keremcan534.roadhaul
+        XCODE_PROJECT: ios/App/App.xcodeproj
+        XCODE_SCHEME: App
+        # The iPhone app's build of the game (vite.config.ts), as ios-testflight builds it.
+        ROADHAUL_PLATFORM: ios
+        # The recording stops a few seconds after the tour logs "[demo tour] done", or after this many seconds at most.
+        MAX_RECORD_SECONDS: 240
+      node: 22
+      xcode: latest
+    scripts:
+      - name: Install npm dependencies
+        script: npm ci
+      - name: Build the game with the demo tour into the iOS project
+        script: VITE_DEMO_TOUR=1 npm run ios
+      - name: Build the app for the simulator (Debug, unsigned)
+        script: |
+          set -e
+          mkdir -p build
+          if ! xcodebuild -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME" -sdk iphonesimulator -configuration Debug \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO build \
+              > build/sim-xcodebuild.log 2>&1; then
+            tail -n 150 build/sim-xcodebuild.log
+            exit 1
+          fi
+          tail -n 5 build/sim-xcodebuild.log
+          ls -d build/sim/Build/Products/Debug-iphonesimulator/App.app
+      - name: Record the app on an iPhone simulator
+        script: |
+          set -e
+          APP=build/sim/Build/Products/Debug-iphonesimulator/App.app
+          LOG="$CM_BUILD_DIR/build/sim-app.log"
+          mkdir -p "$CM_EXPORT_DIR"
+          # The newest "iPhone NN Pro" on the newest iOS runtime; any iPhone when there is none.
+          xcrun simctl list devices available -j > build/sim-devices.json
+          UDID=$(DEVICES_JSON=build/sim-devices.json node <<'EOF'
+          const j = JSON.parse(require('fs').readFileSync(process.env.DEVICES_JSON, 'utf8'));
+          const all = [];
+          for (const [runtime, devices] of Object.entries(j.devices || {})) {
+            const m = runtime.match(/iOS-(\d+)-(\d+)/);
+            if (!m) continue;
+            for (const d of devices) {
+              if (d.isAvailable === false || !/^iPhone/.test(d.name)) continue;
+              const model = Number((d.name.match(/^iPhone (\d+)/) || [])[1] || 0);
+              all.push({ udid: d.udid, name: d.name, runtime, key: [/^iPhone \d+ Pro$/.test(d.name) ? 1 : 0, model, Number(m[1]), Number(m[2])] });
+            }
+          }
+          all.sort((a, b) => { for (let i = 0; i < 4; i++) if (a.key[i] !== b.key[i]) return b.key[i] - a.key[i]; return 0; });
+          if (!all.length) { console.error('No available iPhone simulator'); process.exit(1); }
+          console.error(`Simulator: ${all[0].name} (${all[0].runtime}) ${all[0].udid}`);
+          console.log(all[0].udid);
+          EOF
+          )
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 \
+            --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 || true
+          xcrun simctl install "$UDID" "$APP"
+          # Tracking answered in advance so the App Tracking Transparency question does not cover the recording
+          # (best effort: simctl's "all" may not include tracking; the tour waits ~10 s for it and goes on anyway).
+          xcrun simctl privacy "$UDID" grant all "$BUNDLE_ID" || true
+          TCC="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db"
+          if [ -f "$TCC" ] && command -v sqlite3 >/dev/null; then
+            sqlite3 "$TCC" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags) VALUES ('kTCCServiceUserTracking', '$BUNDLE_ID', 0, 2, 2, 1, 0);" || true
+          fi
+          # The game is played on its side (landscape only). simctl cannot turn the simulated phone: the app turns its
+          # own picture, and the next step turns the recording upright if it comes out on its side.
+          xcrun simctl io "$UDID" recordVideo --codec=h264 --force build/sim-raw.mp4 > build/sim-record.log 2>&1 &
+          REC_PID=$!
+          sleep 2
+          # The app's output (Capacitor logs the web console in Debug builds; the tour logs its steps and orientation).
+          xcrun simctl launch --stdout="$LOG" --stderr="$LOG" "$UDID" "$BUNDLE_ID"
+          START=$(date +%s)
+          SHOT=0
+          while :; do
+            sleep 5
+            NOW=$(( $(date +%s) - START ))
+            # A screenshot about every 25 s (the shop and Settings come near the end).
+            if [ $(( NOW / 25 )) -ge "$SHOT" ] && [ "$SHOT" -lt 10 ]; then
+              xcrun simctl io "$UDID" screenshot "build/sim-shot-$SHOT.png" > /dev/null 2>&1 || true
+              SHOT=$((SHOT + 1))
+            fi
+            if grep -q 'demo tour\] done' "$LOG" 2>/dev/null; then echo "Tour done after $NOW s"; sleep 4; break; fi
+            if [ "$NOW" -ge "$MAX_RECORD_SECONDS" ]; then echo "No 'done' from the tour after $NOW s: stopping"; break; fi
+          done
+          xcrun simctl io "$UDID" screenshot build/sim-shot-end.png || true
+          # SIGINT makes recordVideo finish the file; wait until it has.
+          kill -INT "$REC_PID" || true
+          wait "$REC_PID" || true
+          cat build/sim-record.log
+          grep -a 'demo tour' "$LOG" || echo "(no tour lines in the app log)"
+          test -s build/sim-raw.mp4
+      - name: Turn the recording upright (landscape)
+        script: |
+          set -e
+          # The tour logs the app's orientation: screen.orientation.angle 90 is the phone turned anticlockwise (its top
+          # to the left), 270 clockwise. A portrait recording of the landscape game has the game's top along one long
+          # side: turned a quarter the other way, it stands upright.
+          ANGLE=$(grep -aoE 'demo tour\] orientation -?[0-9]+' build/sim-app.log | grep -oE -- '-?[0-9]+$' | tail -n 1 || true)
+          echo "App orientation angle: ${ANGLE:-unknown}"
+          case "$ANGLE" in
+            270|-90) TRANSPOSE=1; SIPS=90 ;;
+            *) TRANSPOSE=2; SIPS=270 ;;
+          esac
+          if ! command -v ffmpeg >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg > build/sim-ffmpeg-install.log 2>&1 \
+              || tail -n 20 build/sim-ffmpeg-install.log
+          fi
+          OUT="$CM_EXPORT_DIR/roadhaul-review.mp4"
+          if command -v ffprobe >/dev/null && command -v ffmpeg >/dev/null; then
+            SIZE=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 build/sim-raw.mp4)
+            echo "Recorded: $SIZE"
+            W=${SIZE%%,*}
+            H=${SIZE##*,}
+            if [ "$H" -gt "$W" ]; then
+              echo "A portrait recording of the landscape game: turning it (transpose=$TRANSPOSE)"
+              ffmpeg -y -v error -i build/sim-raw.mp4 -vf "transpose=$TRANSPOSE" -c:v libx264 -preset medium -crf 20 \
+                -pix_fmt yuv420p -movflags +faststart -an "$OUT"
+              for f in build/sim-shot-*.png; do
+                if [ -f "$f" ]; then sips -r "$SIPS" "$f" > /dev/null || true; fi
+              done
+            else
+              echo "The recording is landscape already"
+              cp build/sim-raw.mp4 "$OUT"
+            fi
+          else
+            echo "WARNING: no ffmpeg: roadhaul-review.mp4 is the recording as the simulator made it"
+            cp build/sim-raw.mp4 "$OUT"
+          fi
+          cp build/sim-raw.mp4 "$CM_EXPORT_DIR/roadhaul-review-raw.mp4"
+          for f in build/sim-shot-*.png; do
+            if [ -f "$f" ]; then cp "$f" "$CM_EXPORT_DIR/roadhaul-$(basename "$f" .png | sed 's/^sim-//').png"; fi
+          done
+          ls -la "$CM_EXPORT_DIR"
+          test -s "$OUT"
+    artifacts:
+      - $CM_EXPORT_DIR/*.mp4
+      - $CM_EXPORT_DIR/*.png
+      - build/sim-*.log

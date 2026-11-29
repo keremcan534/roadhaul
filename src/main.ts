@@ -52,7 +52,7 @@ import {
 } from './platform/browser/configOverrides';
 import { chooseQuality, detectQuality, deviceHints, isEntryGpu, qualitySetting } from './platform/browser/deviceQuality';
 import { gpuName } from './platform/browser/gpuName';
-import { loadSettings, saveSettings } from './platform/browser/deviceSettings';
+import { loadSettings, saveSettings, SETTINGS_KEY } from './platform/browser/deviceSettings';
 import { MirroredStorage, restoreMirror, type MirrorFiles } from './platform/native/mirroredStorage';
 import { IOS_ADMOB, IOS_ADMOB_TESTING } from './platform/native/iosAdmob';
 import { appPlatform, attachNativeApp, isNativeApp } from './platform/native/nativeApp';
@@ -128,6 +128,7 @@ import { TurnSignalService } from './systems/vehicles/TurnSignalService';
 import { LookAround } from './ui/controls/LookAround';
 import { TouchControls } from './ui/controls/TouchControls';
 import { PerfOverlay } from './ui/debug/PerfOverlay';
+import { runDemoTour } from './ui/debug/demoTour';
 import { CompanyHq, type TruckPreview } from './ui/hq/CompanyHq';
 import { driverName, truckNumber } from './ui/hq/fleetPage';
 import { routeText } from './ui/hq/jobCards';
@@ -312,6 +313,11 @@ declare const __RELEASE_NOTES__: Readonly<Record<string, string>>;
 declare const __RELEASE_HISTORY__: readonly { readonly build: string; readonly notes: Readonly<Record<string, string>> }[];
 /** The ads this build shows (vite.config.ts, from ROADHAUL_ADS; docs/RELEASE.md): none, Google's test ads, or the game's own. */
 declare const __ADS__: { readonly mode: 'off' | 'test' | 'live'; readonly rewarded: string; readonly interstitial: string };
+/**
+ * True only in the App Review video's build (VITE_DEMO_TOUR=1, vite.config.ts; codemagic.yaml ios-sim-video): a tour
+ * plays the game after launch (ui/debug/demoTour.ts). The literal false in every other build, which leaves it out.
+ */
+declare const __DEMO_TOUR__: boolean;
 /** The privacy policy, published with the game on GitHub Pages (public/privacy.html); Settings link to it. */
 const PRIVACY_POLICY_URL = 'https://keremcan534.github.io/roadhaul/privacy.html';
 
@@ -3239,10 +3245,12 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
   // Ads and purchases come up after the game has started (their SDKs load late): in the Android app, AdMob when this
   // build has ads (__ADS__) and Google Play; in the iPhone app, AdMob (its own ids, iosAdmob.ts, with the tracking
   // question) and the App Store; in a browser, simulated ones when the address asks for them.
+  /** Settles once the ads have started (the consent form and the tracking question answered) or failed to. */
+  let adsStarted: Promise<unknown> = Promise.resolve();
   if (isNativeApp(window)) {
     const iphone = platform === 'ios';
     if (iphone || __ADS__.mode !== 'off') {
-      import('./platform/native/admobAds')
+      adsStarted = import('./platform/native/admobAds')
         .then(({ admobAds, TEST_AD_UNITS }) =>
           admobAds(
             iphone
@@ -3984,6 +3992,10 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
     settings = { ...settings, seenNotesBuild: __APP_BUILD__ };
     saveSettings(storage, settings);
   }
+  // The App Review video's build only (__DEMO_TOUR__ is false in every other): a tour plays the game from here.
+  if (__DEMO_TOUR__) {
+    void runDemoTour({ ads: adsStarted, driving, navigation, traffic, missions, speedLimitsKmh: config.traffic.speedLimitsKmh });
+  }
 }
 
 /** Resolves once the next frame is drawn, or after a moment where none is (a hidden page draws no frames). */
@@ -4042,6 +4054,14 @@ async function cloudSaveFiles(): Promise<MirrorFiles | null> {
  */
 async function boot(): Promise<void> {
   const mirrorFiles = await cloudSaveFiles();
+  // The App Review video's build: a first start draws at the low preset (the simulator draws slowly), as a player
+  // could pick in Settings. Every other build leaves the settings alone.
+  if (__DEMO_TOUR__) {
+    const { storage } = browserStorage(window);
+    if (storage.getItem(SETTINGS_KEY) === null) {
+      saveSettings(storage, { ...loadSettings(storage), quality: 'low' });
+    }
+  }
   // Older WebViews may only have navigator.language.
   const language = chooseLanguage(
     new URLSearchParams(window.location.search).get('lang'),
