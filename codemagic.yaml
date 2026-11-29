@@ -48,7 +48,8 @@ workflows:
       - name: Install npm dependencies
         script: npm ci
       - name: Typecheck and unit tests
-        script: npm run typecheck && npm test
+        # The Mac builder is slower than a desktop: the heavy map tests get two minutes each instead of 15 s.
+        script: npm run typecheck && npm test -- --testTimeout=120000
       - name: Build the game into the iOS project
         script: npm run ios
       - name: Resolve Swift packages
