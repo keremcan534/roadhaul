@@ -123,6 +123,9 @@ test('publishes the privacy policy beside the game, in English and Turkish', asy
   // What Google Play's purchases and AdMob's ads (where the Android app shows them) do, and the consent choices.
   await expect(page.locator('#en')).toContainText('Purchases (Android)');
   await expect(page.locator('#en')).toContainText('Settings → Ad privacy choices');
+  // The iPhone app: App Store purchases and Apple's tracking question.
+  await expect(page.locator('#en')).toContainText('On iPhone');
+  await expect(page.locator('#tr')).toContainText("iPhone'da");
   await expect(page.locator('#tr')).toHaveAttribute('lang', 'tr');
   await expect(page.locator('#tr')).toContainText('RoadHaul\'un kendisi hiçbir kişisel bilgi toplamaz, saklamaz ve paylaşmaz');
   await expect(page.locator('#tr')).toContainText('Ayarlar → Reklam gizlilik seçenekleri');
