@@ -100,8 +100,9 @@ describe('the iPhone app', () => {
     expect(value('UIViewControllerBasedStatusBarAppearance')).toBe('true');
     expect(read('/ios/App/App/AppDelegate.swift')).toContain('application.isIdleTimerDisabled = true');
     const scene = read('/ios/App/App/SceneDelegate.swift');
-    expect(scene).toContain('window?.rootViewController = GameViewController()');
-    expect(scene).toContain('override var prefersHomeIndicatorAutoHidden: Bool { true }');
+    // Capacitor's own view controller: a subclass overriding the home indicator does not compile against Capacitor 8.
+    expect(scene).toContain('window?.rootViewController = CAPBridgeViewController()');
+    expect(scene).not.toContain('override var');
   });
 
   it("carries AdMob's app id, Google's SKAdNetwork list and the questions iOS asks, and no export question", () => {
