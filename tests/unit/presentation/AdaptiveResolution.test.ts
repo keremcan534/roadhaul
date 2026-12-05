@@ -164,4 +164,61 @@ describe('AdaptiveResolution', () => {
     run(resolution, 20, 2.1);
     expect(resolution.scale).toBe(1);
   });
+
+  describe('sharp first', () => {
+    /** A phone whose preset draws at 0.75 of the most it may (a 1.5 pixel ratio of 2), with three effects to give up. */
+    const phone = () => new AdaptiveResolution(0.5, { baseScale: 0.75, effectSteps: 3, sharpFirst: true });
+
+    it("starts at the preset's sharpness and draws sharper while frames are quick", () => {
+      const resolution = phone();
+      expect(resolution.scale).toBe(0.75);
+      expect(resolution.effectLevel).toBe(0);
+      run(resolution, 60, 60);
+      expect(resolution.scale).toBeGreaterThan(0.75);
+    });
+
+    it('gives up the extra sharpness first, then the effects one by one, then the rate, and only then pixels', () => {
+      const resolution = phone();
+      run(resolution, 60, 60); // Sharper than the preset.
+      expect(resolution.scale).toBeGreaterThan(0.75);
+
+      // Slow at 60: the extra sharpness goes, then the effects; the preset's pixels stay.
+      for (let windows = 0; resolution.effectLevel < 3 && windows < 10; windows++) {
+        run(resolution, 40, 2);
+      }
+      expect(resolution.effectLevel).toBe(3);
+      expect(resolution.scale).toBe(0.75);
+      expect(resolution.targetFps).toBe(60);
+      run(resolution, 40, 2.5); // Still slow without them: it aims at an even 30 instead, keeping the pixels.
+      expect(resolution.targetFps).toBe(30);
+      expect(resolution.scale).toBe(0.75);
+
+      run(resolution, 20, 30); // Slow even at 30: only now fewer pixels, down to the floor.
+      expect(resolution.scale).toBeLessThan(0.75);
+      expect(resolution.scale).toBeGreaterThanOrEqual(0.5);
+    });
+
+    it("comes back the other way: the pixels to the preset's, then the effects, then sharper", () => {
+      const resolution = phone();
+      for (let windows = 0; resolution.targetFps > 30 && windows < 12; windows++) {
+        run(resolution, 40, 2);
+      }
+      run(resolution, 20, 30);
+      expect(resolution.scale).toBeLessThan(0.75);
+      expect(resolution.effectLevel).toBe(3);
+
+      // An even 30 kept with time to spare.
+      run(resolution, 30, 600);
+      expect(resolution.scale).toBeGreaterThanOrEqual(0.75);
+      expect(resolution.effectLevel).toBe(0);
+    });
+
+    it('keeps its pixels for frames the CPU makes slow', () => {
+      const resolution = phone();
+      run(resolution, 20, 20, 0.9);
+      expect(resolution.scale).toBe(0.75);
+      expect(resolution.effectLevel).toBe(0);
+    });
+  });
 });
+

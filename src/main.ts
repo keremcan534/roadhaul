@@ -50,7 +50,7 @@ import {
   requestedWetness,
   requestedDirt,
 } from './platform/browser/configOverrides';
-import { chooseQuality, detectQuality, deviceHints, isEntryGpu, qualitySetting } from './platform/browser/deviceQuality';
+import { chooseQuality, detectQuality, deviceHints, isEntryGpu, isWeakGpu, qualitySetting } from './platform/browser/deviceQuality';
 import { gpuName } from './platform/browser/gpuName';
 import { loadSettings, saveSettings } from './platform/browser/deviceSettings';
 import { MirroredStorage, restoreMirror, type MirrorFiles } from './platform/native/mirroredStorage';
@@ -339,7 +339,8 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
   const device = deviceHints(navigator, gpuName(document));
   const quality = chooseQuality(query.get('quality'), qualityChoice, detectQuality(device));
   const entryGpu = device.gpu !== undefined && isEntryGpu(device.gpu);
-  const overridden = applyConfigOverrides(applyQualityPreset(DEFAULT_GAME_CONFIG, quality, entryGpu), query);
+  const weakGpu = entryGpu || (device.gpu !== undefined && isWeakGpu(device.gpu));
+  const overridden = applyConfigOverrides(applyQualityPreset(DEFAULT_GAME_CONFIG, quality, entryGpu, weakGpu), query);
   // `?map=metropol` founds new companies in that region (a debug switch: to look round it without the ferry).
   const requestedMap = query.get('map');
   const config =
@@ -739,9 +740,23 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
   let sinceParkingBrakeHintSeconds = Number.POSITIVE_INFINITY;
   const effectsState = createTruckEffectsState();
   // Drawn in software, fewer pixels are the only speed to be had (RenderHost sets no floor there): down to 60%.
-  const adaptiveResolution = new AdaptiveResolution(
-    isSoftwareRenderer(renderHost.gpu) ? Math.min(SOFTWARE_MIN_RESOLUTION_SCALE, config.rendering.minResolutionScale) : config.rendering.minResolutionScale,
-  );
+  // On a GPU, sharp first ("no pixelation even on the weakest phone", the owner, December 2026): the renderer may draw
+  // up to the sharpest pixel ratio; the preset's own is kept while frames keep up, and under load the GPU's costly
+  // effects and then the frame rate (an even 30) go before any of its pixels, down to the preset's floor.
+  const adaptiveResolution = (() => {
+    if (isSoftwareRenderer(renderHost.gpu)) {
+      return new AdaptiveResolution(Math.min(SOFTWARE_MIN_RESOLUTION_SCALE, config.rendering.minResolutionScale));
+    }
+    const screen = Math.max(1, window.devicePixelRatio || 1);
+    const sharpest = Math.min(screen, config.rendering.sharpestPixelRatio);
+    const preset = Math.min(screen, config.rendering.maxPixelRatio);
+    return new AdaptiveResolution((preset * config.rendering.minResolutionScale) / sharpest, {
+      baseScale: preset / sharpest,
+      effectSteps: renderHost.effectSteps,
+      sharpFirst: true,
+    });
+  })();
+  renderHost.setResolutionScale(adaptiveResolution.scale);
   // A phone that cannot keep up with its screen shows its frames evenly, at its rate halved (or a third…): an even 30
   // on a 60 Hz screen judders less than 40 to 50 shown one for one beat and the next for two, and runs cooler.
   const framePacing = new FramePacing();
@@ -3852,6 +3867,7 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
           }
           if (simulating && adaptiveResolution.frame(sinceDrawnSeconds, workSinceDrawnSeconds)) {
             renderHost.setResolutionScale(adaptiveResolution.scale);
+            renderHost.setEffectLevel(adaptiveResolution.effectLevel);
             fitPixelSizes();
           }
           renderHost.setGrade(environment.grade);
@@ -3905,7 +3921,9 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
               pose,
               framePacing.paced ? framePacing.steadyCap : 0,
               renderHost.framesHeldBack,
+              renderHost.gpuMilliseconds,
             );
+            root.dataset.gpuMs = renderHost.gpuMilliseconds.toFixed(2);
           }
           sinceDrawnSeconds = 0;
           workSinceDrawnSeconds = 0;
@@ -3949,6 +3967,7 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
   }
   renderHost.readPrograms();
   if (config.debug.showPerfOverlay) {
+    renderHost.timeGpu();
     // ?debug: every shader made after the boot, named (each one stalls a weak GPU, and with it Android's drawing),
     // and counted on the page for the end-to-end tests.
     shadersBuilt = renderHost.programTotal;

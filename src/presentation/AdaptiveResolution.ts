@@ -59,6 +59,26 @@ const OUT_OF_REACH_WINDOWS = 2;
 /** The lowest target an out-of-reach one steps down to, frames a second. */
 const LOWEST_TARGET_FPS = 30;
 
+/** How the picture is kept sharp (AdaptiveResolution's options). */
+export interface SharpnessOptions {
+  /**
+   * The scale it starts at and keeps while frames keep up (the preset's own
+   * sharpness: 1 when the preset's pixel ratio is the most it draws); above
+   * it, up to 1, only while frames are quick, and that extra sharpness is
+   * the first thing given up.
+   */
+  readonly baseScale?: number;
+  /** Effects the GPU may give up before the picture's pixels (RenderHost.effectSteps), one a slow window. */
+  readonly effectSteps?: number;
+  /**
+   * With every effect given up and frames still slow: aim at half the rate
+   * (an even 30 on a 60 Hz screen) before giving up pixels under the base
+   * scale. Without it the pixels go first and the rate only when they are
+   * all gone.
+   */
+  readonly sharpFirst?: boolean;
+}
+
 /**
  * Dynamic resolution (ARCHITECTURE.md §11): when frames fall well short of
  * the target frame rate (the screen's under the player's cap, at most 60)
@@ -68,6 +88,13 @@ const LOWEST_TARGET_FPS = 30;
  * thread's own work fills them (a low-end phone's CPU) keep their pixels:
  * the picture would only blur. Frame times in, a scale (minScale..1) of the
  * pixel ratio out; the render host applies it.
+ *
+ * Sharp first (SharpnessOptions, the owner's "no pixelation even on the
+ * weakest phone"): it starts at the preset's own sharpness and draws more
+ * while frames are quick; when they are slow it gives up, in turn, the
+ * sharpness above that, the GPU's costly effects (effectLevel), the frame
+ * rate (an even 30 rather than 60), and only then pixels under the preset's.
+ * Coming back, the other way round.
  */
 export class AdaptiveResolution {
   private current = 1;
@@ -93,7 +120,26 @@ export class AdaptiveResolution {
   /** Slow windows in a row at the lowest scale. */
   private slowAtLowest = 0;
 
-  constructor(private readonly minScale: number) {}
+  /** Effects given up (0: all drawn; effectSteps: none). */
+  private effects = 0;
+  private readonly baseScale: number;
+  private readonly effectSteps: number;
+  private readonly sharpFirst: boolean;
+
+  constructor(
+    private readonly minScale: number,
+    options: SharpnessOptions = {},
+  ) {
+    this.baseScale = Math.min(1, Math.max(minScale, options.baseScale ?? 1));
+    this.effectSteps = Math.max(0, Math.floor(options.effectSteps ?? 0));
+    this.sharpFirst = options.sharpFirst === true;
+    this.current = this.baseScale;
+  }
+
+  /** How many of the GPU's costly effects to give up now (0: none; RenderHost.setEffectLevel). */
+  get effectLevel(): number {
+    return this.effects;
+  }
 
   /** The player's frame rate cap (0: as many as the screen shows): the target is never above it. */
   setFrameCap(framesPerSecond: number): void {
@@ -146,6 +192,21 @@ export class AdaptiveResolution {
         this.slowAtLowest = 0;
         return false;
       }
+      // Sharp first: the sharpness above the preset's goes, then an effect, then the rate, and only then pixels.
+      if (this.current > this.baseScale + 1e-6) {
+        this.setScale(Math.max(this.baseScale, this.current * LOWER_FACTOR));
+        this.failedRaise();
+        return true;
+      }
+      if (this.effects < this.effectSteps) {
+        this.effects++;
+        this.failedRaise();
+        return true;
+      }
+      if (this.sharpFirst && target > LOWEST_TARGET_FPS) {
+        this.reach = Math.max(LOWEST_TARGET_FPS, target / 2);
+        return false;
+      }
       if (this.setScale(this.current * LOWER_FACTOR)) {
         if (this.windowsSinceRaise <= RAISE_FAILS_WITHIN_WINDOWS) {
           this.windowsToRaise = Math.min(MOST_WINDOWS_TO_RAISE, this.windowsToRaise * 2);
@@ -160,13 +221,21 @@ export class AdaptiveResolution {
       return false;
     }
     this.slowAtLowest = 0;
-    if (average < 1 / (QUICK_SHARE * target) && this.current < 1) {
+    if (average < 1 / (QUICK_SHARE * target) && (this.current < 1 || this.effects > 0)) {
       this.quickWindows++;
       if (this.quickWindows < this.windowsToRaise) {
         return false;
       }
       this.quickWindows = 0;
       this.windowsSinceRaise = 0;
+      // Back the other way: the pixels up to the preset's, then the effects, then sharper than the preset.
+      if (this.current < this.baseScale - 1e-6) {
+        return this.setScale(Math.min(this.baseScale, this.current * RAISE_FACTOR));
+      }
+      if (this.effects > 0) {
+        this.effects--;
+        return true;
+      }
       return this.setScale(this.current * RAISE_FACTOR);
     }
     this.quickWindows = 0;
@@ -204,6 +273,13 @@ export class AdaptiveResolution {
     this.recentCount = Math.min(this.recentCount + 1, FRAMES_IN_A_ROW);
     if (this.recentCount >= FRAMES_IN_A_ROW && held > SHORTEST_FRAME_SECONDS && held < this.shortestFrame) {
       this.shortestFrame = held;
+    }
+  }
+
+  /** A step down soon after a step up: the next step up waits twice as long. */
+  private failedRaise(): void {
+    if (this.windowsSinceRaise <= RAISE_FAILS_WITHIN_WINDOWS) {
+      this.windowsToRaise = Math.min(MOST_WINDOWS_TO_RAISE, this.windowsToRaise * 2);
     }
   }
 

@@ -182,6 +182,9 @@ export class PostProcessing {
   private readonly composite: ShaderMaterial;
   private readonly fxaa: ShaderMaterial | null;
   private readonly bloom: boolean;
+  /** Effects the frame rate can spare (setEffectsAllowed): bloom (and the sun's glare with it), and the sun's shafts. */
+  private bloomAllowed = true;
+  private shaftsAllowed = true;
   private width = 1;
   private height = 1;
 
@@ -333,6 +336,11 @@ export class PostProcessing {
     this.setGrade(createColorGrade());
   }
 
+  /** Whether the pass blooms (the preset's bloom): its bloom and the sun's shafts may be given up (setEffectsAllowed). */
+  get blooms(): boolean {
+    return this.bloom;
+  }
+
   /** Multisampling of the scene: 0 when FXAA smooths the edges instead, or nothing does. */
   get samples(): number {
     return this.sceneTarget.samples;
@@ -348,6 +356,17 @@ export class PostProcessing {
     if (this.fxaa !== null) {
       this.fxaa.uniforms['sharpness']!.value = Math.min(SHARPNESS_MAX, Math.max(SHARPNESS_MIN, amount));
     }
+  }
+
+  /**
+   * Whether the bloom (with the sun's glare) and the sun's shafts are drawn
+   * (AdaptiveResolution's effect steps: a GPU short of time gives them up
+   * before the picture's pixels). Switched without a shader compiled: their
+   * passes are skipped, their share of the picture set to nothing. Cheap.
+   */
+  setEffectsAllowed(bloom: boolean, shafts: boolean): void {
+    this.bloomAllowed = bloom;
+    this.shaftsAllowed = shafts;
   }
 
   /** Sizes the targets to the drawing buffer, `width` × `height` pixels. Not per frame. */
@@ -456,7 +475,15 @@ export class PostProcessing {
     const autoClear = renderer.autoClear;
     // Every pass covers its whole target: nothing to clear, and the upsampling adds onto what is there.
     renderer.autoClear = false;
-    if (this.bloom) {
+    const uniforms = this.composite.uniforms;
+    if (this.bloom && !this.bloomAllowed) {
+      uniforms['bloomStrength']!.value = 0;
+      uniforms['sunFlare']!.value = 0;
+    }
+    if (!this.shaftsAllowed) {
+      uniforms['shafts']!.value = 0;
+    }
+    if (this.bloom && this.bloomAllowed) {
       const targets = this.bloomTargets;
       this.draw(this.prefilter, this.sceneTarget.texture, this.sceneTarget, targets[0]!);
       for (let level = 1; level < targets.length; level++) {
@@ -468,6 +495,7 @@ export class PostProcessing {
     }
     if (
       this.shaftStrength > 0 &&
+      this.shaftsAllowed &&
       this.shaftMask !== null &&
       this.shaftAround !== null &&
       this.shaftRays !== null &&
