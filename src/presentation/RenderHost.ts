@@ -1,6 +1,7 @@
 import {
   ACESFilmicToneMapping,
   Frustum,
+  type Material,
   Matrix4,
   type Object3D,
   PCFShadowMap,
@@ -290,6 +291,37 @@ export class RenderHost {
     this.camera.updateMatrixWorld();
     this.viewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     return this.view.setFromProjectionMatrix(this.viewProjection);
+  }
+
+  /** How many shader programs three.js has made so far. */
+  get programTotal(): number {
+    return this.programCount();
+  }
+
+  /**
+   * The programs made after the first `count`, by their shader's name and
+   * cache key's start (`?debug`: a program made on the road, not at boot,
+   * stalls a weak GPU, and Android's drawing with it). Not per frame.
+   */
+  programsAfter(count: number): string[] {
+    const late = (this.renderer.info.programs ?? []).slice(count);
+    if (late.length === 0) {
+      return [];
+    }
+    // Who draws with each: the objects whose material's program it is, by name (or their parents').
+    const users = new Map<unknown, string[]>();
+    this.scene.traverse((object) => {
+      const material = (object as { material?: Material | Material[] }).material;
+      for (const one of Array.isArray(material) ? material : material === undefined ? [] : [material]) {
+        const program = (this.renderer.properties.get(one) as { currentProgram?: unknown }).currentProgram;
+        if (program !== undefined) {
+          const names = users.get(program) ?? [];
+          names.push(`${one.type}:${object.name || object.parent?.name || object.type}:${(one as { color?: { getHexString(): string } }).color?.getHexString() ?? ''}:${one.toneMapped}`);
+          users.set(program, names);
+        }
+      }
+    });
+    return late.map((program) => `${program.cacheKey.slice(0, 24)} used by ${(users.get(program) ?? ['nothing in the scene']).slice(0, 4).join(', ')}`);
   }
 
   private programCount(): number {

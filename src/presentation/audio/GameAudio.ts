@@ -48,7 +48,9 @@ export type SoundStatus = 'off' | 'waiting' | 'on';
 
 const MASTER_VOLUME = 0.8;
 const ROAD_VOLUME = 0.22;
-const BRAKE_VOLUME = 0.1;
+/** The brakes rubbing: a dull scrub round BRAKE_RUB_HZ, not a hiss (at 2,500 Hz it hissed, a player wrote, December 2026). */
+const BRAKE_VOLUME = 0.16;
+const BRAKE_RUB_HZ = 650;
 /** The rain: its soft wash, the drops pattering on the cab, and the tyres' spray off a wet road at speed. */
 const RAIN_WASH_VOLUME = 0.07;
 const RAIN_DROPS_VOLUME = 0.32;
@@ -238,7 +240,8 @@ export class GameAudio {
       this.hissArmed = true;
     } else if (this.hissArmed && speed < STOPPED_SPEED) {
       this.hissArmed = false;
-      this.noiseBurst('highpass', 2500, 0.7, 0.16);
+      // The air brakes let out at the stop: short, as the brakes' own sound is now a rub.
+      this.noiseBurst('highpass', 2500, 0.5, 0.12);
     }
   }
 
@@ -598,7 +601,11 @@ function buildGraph(context: AudioContext): Graph {
   const road = gainNode(context, 0);
   noiseLoop().connect(roadFilter).connect(road).connect(master);
   const brake = gainNode(context, 0);
-  noiseLoop().connect(filterNode(context, 'bandpass', 2500, 0.8)).connect(brake).connect(master);
+  noiseLoop()
+    .connect(filterNode(context, 'bandpass', BRAKE_RUB_HZ, 0.6))
+    .connect(filterNode(context, 'lowpass', 1500, 0.6))
+    .connect(brake)
+    .connect(master);
   // The rain: a soft wash, low and dull (a phone's speaker makes a bright one a hiss)…
   const rain = gainNode(context, 0);
   noiseLoop().connect(filterNode(context, 'highpass', 350)).connect(filterNode(context, 'lowpass', 2200, 0.6)).connect(rain).connect(master);

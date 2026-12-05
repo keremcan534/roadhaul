@@ -4,6 +4,14 @@ import { createEngineLoopMix, createEngineTone, engineLoopMix, engineTone } from
 const ENGINE_VOLUME = 0.25;
 /** Seconds for a level or a speed to settle: quick enough to follow the pedal, slow enough not to click. */
 const SMOOTHING_SECONDS = 0.06;
+/**
+ * The diesel's body: a lift round its low chug, where a phone's speaker still plays (lower, it plays nothing),
+ * a little more as it works ("the engine sound must get better", a player, December 2026). Hz, Q and decibels.
+ */
+const BODY_HZ = 280;
+const BODY_Q = 0.8;
+const BODY_IDLE_DB = 3;
+const BODY_PULLING_DB = 6;
 
 /** One loop of the engine running steadily: the engine speed it runs at, and its sound, the first `seconds` of `buffer`. */
 export interface EngineLoop {
@@ -21,7 +29,8 @@ interface Voice {
  * The truck's diesel, from a recording: loops of a real engine running at
  * a few speeds (engineLoops.ts), the two nearest the engine's speed cross-
  * faded and each played a little faster or slower to meet it
- * (soundModel.engineLoopMix). Load and revs lift it and open a low-pass;
+ * (soundModel.engineLoopMix), its low chug lifted (more under load).
+ * Load and revs lift it and open a low-pass;
  * coasting it is softer and muffled (soundModel.engineTone). Silent until
  * play() is given the loops.
  *
@@ -29,6 +38,7 @@ interface Voice {
  */
 export class EngineSound {
   private readonly mix: GainNode;
+  private readonly body: BiquadFilterNode;
   private readonly brightness: BiquadFilterNode;
   private readonly level: GainNode;
   private readonly tone = createEngineTone();
@@ -41,12 +51,17 @@ export class EngineSound {
     destination: AudioNode,
   ) {
     this.mix = context.createGain();
+    this.body = context.createBiquadFilter();
+    this.body.type = 'peaking';
+    this.body.frequency.value = BODY_HZ;
+    this.body.Q.value = BODY_Q;
+    this.body.gain.value = BODY_IDLE_DB;
     this.brightness = context.createBiquadFilter();
     this.brightness.type = 'lowpass';
     this.brightness.Q.value = 0.5;
     this.level = context.createGain();
     this.level.gain.value = 0;
-    this.mix.connect(this.brightness).connect(this.level).connect(destination);
+    this.mix.connect(this.body).connect(this.brightness).connect(this.level).connect(destination);
   }
 
   /** Starts the loops, silent until update() turns them up. Only the first call counts. */
@@ -80,6 +95,7 @@ export class EngineSound {
   update(audible: boolean, rpm: number, load: number, idleRpm: number, maxRpm: number, now: number): void {
     const tone = engineTone(this.tone, rpm, load, idleRpm, maxRpm);
     follow(this.brightness.frequency, tone.cutoff, now);
+    follow(this.body.gain, BODY_IDLE_DB + (BODY_PULLING_DB - BODY_IDLE_DB) * Math.min(1, Math.max(0, load)), now);
     follow(this.level.gain, audible ? tone.gain * ENGINE_VOLUME : 0, now);
     const mix = engineLoopMix(this.loopMix, rpm, this.loopRpms);
     for (let index = 0; index < this.voices.length; index++) {

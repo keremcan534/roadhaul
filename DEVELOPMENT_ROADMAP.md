@@ -714,3 +714,15 @@ The owner: more to do on the road ("etrafta yapacak işler"). Now and then someo
 |---|---|---|
 | Hitchhikers | ✅ | `HitchhikerService`, `hitchhike.ts`, `HitchhikerView`, `HitchChip` |
 | Not yet | ⏳ | A rider's chatter on the way, a sign with the town's name, more than one rider, riders in the save |
+
+### Fewer freezes on weak GPUs, and the truck's sound (between steps 28 and 29)
+
+Play's vitals on 5 December 2026: the user-perceived ANR rate 3.64% over 28 days (threshold 0.47%), 7.75% on 154, 1.72% on 155 and 1.99% on 160, nearly all "Input dispatching timed out, GPU not responding". The latest report on 160 (a PowerVR phone, MediaTek) had the WebView's GPU thread in the driver's shader compiler (`glCompileShader`, `PVRUniFlexCompileToHw`); a Mali one on 151 in `glLinkProgram`; one on 155 waiting in `glDrawArrays` for a GPU still drawing. A review on 160: "my frame freeze randomly". A German review: the engine should sound better, and braking "only hisses".
+
+| Item | State | Notes |
+|---|---|---|
+| Shaders after a lost context | ✅ | A WebGL context lost (low memory, often while the app is away) and given back made three.js compile every shader again on the next frames: 110 in a test, 12 to 16 at a time, seconds of a weak GPU's compiler with Android's drawing waiting. Now nothing is drawn until they are compiled four at a time with a frame between, as at the boot, under the "graphics are being rebuilt" note (`html[data-graphics="rebuilding"]`) |
+| Shaders on the road | ✅ | `?debug` reports every shader program made after the boot and what draws with it (`RenderHost.programsAfter`, `html[data-late-shaders]`), and an end-to-end test drives a police chase with none. On the low preset only the chase's lit beacons (red and blue, not tone-mapped) were compiled late: now at the boot. On mid and high the four shadow-depth shaders still compile on the first frames behind the main menu |
+| The brakes and the engine | ✅ | The brakes rub (noise round 650 Hz, a little louder) instead of hissing at 2.5 kHz; the air brakes' hiss at the stop shorter and softer. The engine's low chug lifted (a peaking filter at 280 Hz, 3 dB idling to 6 dB pulling), and coasting under the brakes it is muffled less (1,900 Hz instead of 1,300) and a little louder, so it is heard winding down. No new sound over another |
+| Not yet | ⏳ | The shadow-depth shaders at the boot; one frame in flight on entry GPUs (it would cost their frame rate); whether the ANR rate falls shows ~28 days after the rollout |
+

@@ -3120,17 +3120,44 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
       screenWake.resume();
     }
   });
-  // The phone may take the GPU back (the WebGL context lost: memory ran low, the driver reset). three.js rebuilds
-  // everything once it is returned; meanwhile the drive waits, paused and saved, under a note.
+  /** Drawing waits: the WebGL context is lost, or its shaders are being compiled again (below). */
+  let graphicsHeld = false;
+  /** Counts the losses: a rebuild finished after another loss does not let the drawing go on. */
+  let graphicsRebuild = 0;
+  /** The shader programs made by the boot (or the last rebuild): ?debug reports any made after them. */
+  let shadersBuilt = 0;
+  // The phone may take the GPU back (the WebGL context lost: memory ran low, the driver reset, often while the app was
+  // away). three.js rebuilds everything once it is returned; meanwhile the drive waits, paused and saved, under a note.
+  // Every shader is compiled again then: drawn at once, the first frames asked for a hundred of them (110 in a test),
+  // a dozen a frame, and a weak GPU compiling them held Android's drawing for seconds (an ANR, "GPU not responding"
+  // in glCompileShader on 160, December 2026). So nothing is drawn until they are compiled a few at a time, as at
+  // the boot, under the note.
   const graphicsNotice = new GraphicsNotice(ui, strings);
   canvas.addEventListener('webglcontextlost', () => {
     leave();
+    graphicsHeld = true;
+    graphicsRebuild++;
     graphicsNotice.visible = true;
     root.dataset.graphics = 'lost';
   });
   canvas.addEventListener('webglcontextrestored', () => {
-    graphicsNotice.visible = false;
-    root.dataset.graphics = 'restored';
+    const rebuild = ++graphicsRebuild;
+    root.dataset.graphics = 'rebuilding';
+    void (async () => {
+      if (gradualCompile) {
+        await renderHost.precompileGradually(afterNextFrame);
+      } else {
+        renderHost.precompile();
+      }
+      renderHost.readPrograms();
+      shadersBuilt = renderHost.programTotal;
+      // Lost again meanwhile: the next restore rebuilds.
+      if (rebuild === graphicsRebuild) {
+        graphicsHeld = false;
+        graphicsNotice.visible = false;
+        root.dataset.graphics = 'restored';
+      }
+    })();
   });
   // Sound may start once the page has been touched or typed on: a touch counts when the finger lifts. Starting it
   // earlier would only be refused, with a warning. iOS shares the motion sensor (tilt steering) only from a tap too.
@@ -3815,7 +3842,7 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
         // A frame is drawn once the GPU is done with the one before last (RenderHost.gpuReady): a weak phone's GPU
         // handed frames faster than it draws them queues them up, Android's own drawing waits behind them, and a touch
         // meanwhile goes unanswered (Play's ANRs). Meanwhile the game runs on; only the picture waits.
-        const draw = (menuFrames & 1) === 0 && !worldMap.isOpen && renderHost.gpuReady(sinceDrawnSeconds);
+        const draw = !graphicsHeld && (menuFrames & 1) === 0 && !worldMap.isOpen && renderHost.gpuReady(sinceDrawnSeconds);
         if (draw) {
           // Frames on the road the phone cannot show as fast as its screen are capped evenly (FramePacing); the
           // dynamic resolution then aims at the rate paced at. Both count the frames drawn.
@@ -3921,6 +3948,20 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
     renderHost.precompile();
   }
   renderHost.readPrograms();
+  if (config.debug.showPerfOverlay) {
+    // ?debug: every shader made after the boot, named (each one stalls a weak GPU, and with it Android's drawing),
+    // and counted on the page for the end-to-end tests.
+    shadersBuilt = renderHost.programTotal;
+    root.dataset.lateShaders = '0';
+    window.setInterval(() => {
+      const late = renderHost.programsAfter(shadersBuilt);
+      if (late.length > 0) {
+        logger.debug(`Shaders compiled after the boot: ${late.join(', ')}`);
+        root.dataset.lateShaders = String(Number(root.dataset.lateShaders) + late.length);
+        shadersBuilt += late.length;
+      }
+    }, 1000);
+  }
   applyFrameRate(settings.frameRate);
   loop.start();
   root.dataset.bootState = 'ready';

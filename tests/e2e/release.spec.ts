@@ -54,6 +54,21 @@ test('waits under a note while the graphics are rebuilt, and drives on once they
   expect(problems.filter((problem) => !problem.includes('CONTEXT_LOST_WEBGL'))).toEqual([]);
 });
 
+test('compiles every shader behind the loading screen: none on the road, not even for a police chase', async ({ page }) => {
+  test.slow(); // The game started and driven in software.
+  const problems = watchForProblems(page);
+  // ?debug counts the shaders compiled after the boot (each one stalls a weak phone's GPU, and Android's drawing).
+  await openGame(page, '?debug&lang=en&quality=low&city=chase&weather=clear&time=12:00');
+  const html = page.locator('html');
+  await expect(html).toHaveAttribute('data-late-shaders', '0');
+  await page.keyboard.down('ArrowUp');
+  await waitForFrames(page, 90);
+  await page.keyboard.up('ArrowUp');
+  await waitForFrames(page, 60);
+  expect(await html.getAttribute('data-late-shaders')).toBe('0');
+  expect(problems).toEqual([]);
+});
+
 test('says in the player’s language when the device cannot draw the game, and offers a restart', async ({ page }) => {
   // A phone without WebGL: the canvas gives no 3D context.
   await page.addInitScript(() => {
