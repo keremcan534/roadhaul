@@ -181,6 +181,13 @@ export class CityLifeView {
     for (const kind of CITY_VEHICLE_KINDS) {
       this.slotFor(0, kind).mesh.visible = false;
     }
+    // The lit beacons' materials too (not tone-mapped: shaders of their own), which the beacons wear only as they
+    // flash: first compiled on the road, in a chase, they stalled a weak GPU.
+    for (const color of [BLUE, RED]) {
+      const litBeacon = new Mesh(this.beaconBox, this.beaconMaterials[color]);
+      litBeacon.visible = false;
+      this.root.add(litBeacon);
+    }
     for (const glows of [this.beaconGlows, this.fireGlow, this.planeLights, this.helicopterLight, this.shipLights]) {
       this.root.add(glows.points);
     }

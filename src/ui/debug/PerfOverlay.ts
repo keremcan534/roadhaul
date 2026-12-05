@@ -50,7 +50,15 @@ export class PerfOverlay {
    * `heldBack`: the frames held back for the GPU so far (RenderHost.framesHeldBack); those since the last refresh show
    * as "GPU wait".
    */
-  frame(deltaSeconds: number, stats: RenderStats, pixelRatio: number, truck: Readonly<VehiclePose>, pacedFps = 0, heldBack = 0): void {
+  frame(
+    deltaSeconds: number,
+    stats: RenderStats,
+    pixelRatio: number,
+    truck: Readonly<VehiclePose>,
+    pacedFps = 0,
+    heldBack = 0,
+    gpuMs = 0,
+  ): void {
     this.frames++;
     this.elapsedSeconds += deltaSeconds;
     if (this.elapsedSeconds < REFRESH_INTERVAL_SECONDS) {
@@ -63,7 +71,8 @@ export class PerfOverlay {
     const headingDegrees = ((((truck.heading * 180) / Math.PI) % 360) + 360) % 360;
     this.element.textContent =
       `${fps.toFixed(0)} FPS · ${stats.calls} draws · ${stats.triangles} tris · ${pixelRatio.toFixed(2)}x` +
-      `${pacedFps > 0 ? ` · paced ${pacedFps.toFixed(0)}` : ''}${held > 0 ? ` · GPU wait ${held}` : ''}\n` +
+      `${pacedFps > 0 ? ` · paced ${pacedFps.toFixed(0)}` : ''}${held > 0 ? ` · GPU wait ${held}` : ''}` +
+      `${gpuMs > 0 ? ` · GPU ${gpuMs.toFixed(1)} ms` : ''}\n` +
       `x ${truck.x.toFixed(1)} z ${truck.z.toFixed(1)} · ${headingDegrees.toFixed(1)}°\n` +
       this.info;
     this.frames = 0;

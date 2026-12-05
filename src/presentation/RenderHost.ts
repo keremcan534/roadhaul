@@ -1,6 +1,7 @@
 import {
   ACESFilmicToneMapping,
   Frustum,
+  type Material,
   Matrix4,
   type Object3D,
   PCFShadowMap,
@@ -12,12 +13,15 @@ import {
 } from 'three';
 import { compilePieces } from './compilePieces';
 import { GpuFrameGate, type GpuFences } from './GpuFrameGate';
+import { GpuTimer } from './GpuTimer';
 import { opaqueByProgram } from './opaqueByProgram';
 import { PostProcessing, sunOnPicture, type ColorGrade, SHARPNESS_MAX, SHARPNESS_MIN } from './PostProcessing';
 
 export interface RenderSettings {
-  /** Upper bound for the device pixel ratio (fill-rate budget on phones). */
+  /** The preset's own pixel ratio, kept while frames keep up (AdaptiveResolution's base scale). */
   readonly maxPixelRatio: number;
+  /** Upper bound for the device pixel ratio (fill-rate budget on phones): the sharpest the dynamic resolution draws. */
+  readonly sharpestPixelRatio?: number;
   readonly antialias: boolean;
   /** Draw through the colour pass (PostProcessing) where the device can: graded, with bloom and smooth edges. */
   readonly postProcessing: boolean;
@@ -70,7 +74,14 @@ export class RenderHost {
   /** No more than two frames on the GPU at once (GpuFrameGate): a fence after each frame drawn. */
   private readonly gpuGate: GpuFrameGate<WebGLSync>;
   /** A lost context's fences are no more: dropped, not asked about in the context restored. */
-  private readonly forgetFences = (): void => this.gpuGate.forget();
+  /** The context lost or given back: its fences, and its GPU timer's queries (made again on the new one), are gone. */
+  private readonly forgetFences = (event: Event): void => {
+    this.gpuGate.forget();
+    this.gpuTimer = null;
+    if (event.type === 'webglcontextrestored' && this.timingGpu) {
+      this.timeGpu();
+    }
+  };
   private readonly bufferSize = new Vector2();
   /** Scratch: where the sun is, as the camera sees it (setSun). */
   private readonly sunPoint = new Vector3();
@@ -292,6 +303,37 @@ export class RenderHost {
     return this.view.setFromProjectionMatrix(this.viewProjection);
   }
 
+  /** How many shader programs three.js has made so far. */
+  get programTotal(): number {
+    return this.programCount();
+  }
+
+  /**
+   * The programs made after the first `count`, by their shader's name and
+   * cache key's start (`?debug`: a program made on the road, not at boot,
+   * stalls a weak GPU, and Android's drawing with it). Not per frame.
+   */
+  programsAfter(count: number): string[] {
+    const late = (this.renderer.info.programs ?? []).slice(count);
+    if (late.length === 0) {
+      return [];
+    }
+    // Who draws with each: the objects whose material's program it is, by name (or their parents').
+    const users = new Map<unknown, string[]>();
+    this.scene.traverse((object) => {
+      const material = (object as { material?: Material | Material[] }).material;
+      for (const one of Array.isArray(material) ? material : material === undefined ? [] : [material]) {
+        const program = (this.renderer.properties.get(one) as { currentProgram?: unknown }).currentProgram;
+        if (program !== undefined) {
+          const names = users.get(program) ?? [];
+          names.push(`${one.type}:${object.name || object.parent?.name || object.type}:${(one as { color?: { getHexString(): string } }).color?.getHexString() ?? ''}:${one.toneMapped}`);
+          users.set(program, names);
+        }
+      }
+    });
+    return late.map((program) => `${program.cacheKey.slice(0, 24)} used by ${(users.get(program) ?? ['nothing in the scene']).slice(0, 4).join(', ')}`);
+  }
+
   private programCount(): number {
     return this.renderer.info.programs?.length ?? 0;
   }
@@ -305,6 +347,11 @@ export class RenderHost {
    */
   shadowsEveryOtherFrame = false;
   private shadowFrames = 0;
+  /** The effects given up for the frame rate (setEffectLevel): the shadows' every other frame, the shafts, the bloom. */
+  private effectLevel = 0;
+  private gpuTimer: GpuTimer | null = null;
+  /** Whether the GPU is timed (timeGpu), so a context given back is timed too. */
+  private timingGpu = false;
 
   /**
    * Whether a frame may be drawn now (GpuFrameGate): the GPU is done with
@@ -322,18 +369,57 @@ export class RenderHost {
     return this.gpuGate.heldBack;
   }
 
+  /**
+   * The effects a GPU short of time may give up, in the order it gives them
+   * up (AdaptiveResolution's effect steps): the sun's shadows drawn every
+   * other frame (where there are shadows), the sun's shafts, then the bloom
+   * (where the colour pass blooms). None of them compiles a shader.
+   */
+  get effectSteps(): number {
+    return (this.renderer.shadowMap.enabled ? 1 : 0) + (this.post?.blooms === true ? 2 : 0);
+  }
+
+  /** Gives up the first `level` of effectSteps' effects, and keeps the rest. Cheap. */
+  setEffectLevel(level: number): void {
+    this.effectLevel = Math.max(0, Math.floor(level));
+    const shafts = this.renderer.shadowMap.enabled ? 2 : 1;
+    this.post?.setEffectsAllowed(this.effectLevel < shafts + 1, this.effectLevel < shafts);
+  }
+
+  /** The effect step that draws the shadows every other frame: the first, where there are shadows. */
+  private get shadowStep(): number {
+    return this.renderer.shadowMap.enabled ? 1 : Number.POSITIVE_INFINITY;
+  }
+
+  /** The GPU's time for a frame, milliseconds (`?debug`: timeGpu()); 0 where it is not timed or cannot be. */
+  get gpuMilliseconds(): number {
+    return this.gpuTimer?.milliseconds ?? 0;
+  }
+
+  /** Times each frame's drawing on the GPU from now on (`?debug`), where the GPU can be timed. */
+  timeGpu(): void {
+    this.timingGpu = true;
+    const gl = this.renderer.getContext();
+    if (this.gpuTimer === null && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
+      this.gpuTimer = new GpuTimer(gl);
+    }
+  }
+
   render(): void {
+    this.gpuTimer?.begin();
     this.renderer.info.reset();
     const shadows = this.renderer.shadowMap;
     if (shadows.enabled) {
       shadows.autoUpdate = false;
-      shadows.needsUpdate = !this.shadowsEveryOtherFrame || (this.shadowFrames++ & 1) === 0;
+      const everyOther = this.shadowsEveryOtherFrame || this.effectLevel >= this.shadowStep;
+      shadows.needsUpdate = !everyOther || (this.shadowFrames++ & 1) === 0;
     }
     if (this.post === null) {
       this.renderer.render(this.scene, this.camera);
     } else {
       this.post.render(this.scene, this.camera);
     }
+    this.gpuTimer?.end();
     // The fence after the frame: gpuReady() waits for it two frames on.
     this.gpuGate.drawn();
   }
@@ -368,7 +454,8 @@ export class RenderHost {
    * hitch), even to the same size, so an unchanged size is left alone.
    */
   private applySize(): void {
-    const cap = this.softwareRendering ? Math.min(1, this.settings.maxPixelRatio) : this.settings.maxPixelRatio;
+    const sharpest = this.settings.sharpestPixelRatio ?? this.settings.maxPixelRatio;
+    const cap = this.softwareRendering ? Math.min(1, sharpest) : sharpest;
     // On a GPU never under one pixel per CSS pixel (the screen's own, if coarser): fewer shows as blocks, not as
     // speed. Drawn in software every pixel is the processor's work, and there fewer pixels are the speed.
     const full = Math.min(this.devicePixelRatio, cap);

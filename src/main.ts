@@ -50,7 +50,7 @@ import {
   requestedWetness,
   requestedDirt,
 } from './platform/browser/configOverrides';
-import { chooseQuality, detectQuality, deviceHints, isEntryGpu, qualitySetting } from './platform/browser/deviceQuality';
+import { chooseQuality, detectQuality, deviceHints, isEntryGpu, isWeakGpu, qualitySetting } from './platform/browser/deviceQuality';
 import { gpuName } from './platform/browser/gpuName';
 import { loadSettings, saveSettings } from './platform/browser/deviceSettings';
 import { MirroredStorage, restoreMirror, type MirrorFiles } from './platform/native/mirroredStorage';
@@ -339,7 +339,8 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
   const device = deviceHints(navigator, gpuName(document));
   const quality = chooseQuality(query.get('quality'), qualityChoice, detectQuality(device));
   const entryGpu = device.gpu !== undefined && isEntryGpu(device.gpu);
-  const overridden = applyConfigOverrides(applyQualityPreset(DEFAULT_GAME_CONFIG, quality, entryGpu), query);
+  const weakGpu = entryGpu || (device.gpu !== undefined && isWeakGpu(device.gpu));
+  const overridden = applyConfigOverrides(applyQualityPreset(DEFAULT_GAME_CONFIG, quality, entryGpu, weakGpu), query);
   // `?map=metropol` founds new companies in that region (a debug switch: to look round it without the ferry).
   const requestedMap = query.get('map');
   const config =
@@ -739,9 +740,23 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
   let sinceParkingBrakeHintSeconds = Number.POSITIVE_INFINITY;
   const effectsState = createTruckEffectsState();
   // Drawn in software, fewer pixels are the only speed to be had (RenderHost sets no floor there): down to 60%.
-  const adaptiveResolution = new AdaptiveResolution(
-    isSoftwareRenderer(renderHost.gpu) ? Math.min(SOFTWARE_MIN_RESOLUTION_SCALE, config.rendering.minResolutionScale) : config.rendering.minResolutionScale,
-  );
+  // On a GPU, sharp first ("no pixelation even on the weakest phone", the owner, December 2026): the renderer may draw
+  // up to the sharpest pixel ratio; the preset's own is kept while frames keep up, and under load the GPU's costly
+  // effects and then the frame rate (an even 30) go before any of its pixels, down to the preset's floor.
+  const adaptiveResolution = (() => {
+    if (isSoftwareRenderer(renderHost.gpu)) {
+      return new AdaptiveResolution(Math.min(SOFTWARE_MIN_RESOLUTION_SCALE, config.rendering.minResolutionScale));
+    }
+    const screen = Math.max(1, window.devicePixelRatio || 1);
+    const sharpest = Math.min(screen, config.rendering.sharpestPixelRatio);
+    const preset = Math.min(screen, config.rendering.maxPixelRatio);
+    return new AdaptiveResolution((preset * config.rendering.minResolutionScale) / sharpest, {
+      baseScale: preset / sharpest,
+      effectSteps: renderHost.effectSteps,
+      sharpFirst: true,
+    });
+  })();
+  renderHost.setResolutionScale(adaptiveResolution.scale);
   // A phone that cannot keep up with its screen shows its frames evenly, at its rate halved (or a third…): an even 30
   // on a 60 Hz screen judders less than 40 to 50 shown one for one beat and the next for two, and runs cooler.
   const framePacing = new FramePacing();
@@ -3120,17 +3135,44 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
       screenWake.resume();
     }
   });
-  // The phone may take the GPU back (the WebGL context lost: memory ran low, the driver reset). three.js rebuilds
-  // everything once it is returned; meanwhile the drive waits, paused and saved, under a note.
+  /** Drawing waits: the WebGL context is lost, or its shaders are being compiled again (below). */
+  let graphicsHeld = false;
+  /** Counts the losses: a rebuild finished after another loss does not let the drawing go on. */
+  let graphicsRebuild = 0;
+  /** The shader programs made by the boot (or the last rebuild): ?debug reports any made after them. */
+  let shadersBuilt = 0;
+  // The phone may take the GPU back (the WebGL context lost: memory ran low, the driver reset, often while the app was
+  // away). three.js rebuilds everything once it is returned; meanwhile the drive waits, paused and saved, under a note.
+  // Every shader is compiled again then: drawn at once, the first frames asked for a hundred of them (110 in a test),
+  // a dozen a frame, and a weak GPU compiling them held Android's drawing for seconds (an ANR, "GPU not responding"
+  // in glCompileShader on 160, December 2026). So nothing is drawn until they are compiled a few at a time, as at
+  // the boot, under the note.
   const graphicsNotice = new GraphicsNotice(ui, strings);
   canvas.addEventListener('webglcontextlost', () => {
     leave();
+    graphicsHeld = true;
+    graphicsRebuild++;
     graphicsNotice.visible = true;
     root.dataset.graphics = 'lost';
   });
   canvas.addEventListener('webglcontextrestored', () => {
-    graphicsNotice.visible = false;
-    root.dataset.graphics = 'restored';
+    const rebuild = ++graphicsRebuild;
+    root.dataset.graphics = 'rebuilding';
+    void (async () => {
+      if (gradualCompile) {
+        await renderHost.precompileGradually(afterNextFrame);
+      } else {
+        renderHost.precompile();
+      }
+      renderHost.readPrograms();
+      shadersBuilt = renderHost.programTotal;
+      // Lost again meanwhile: the next restore rebuilds.
+      if (rebuild === graphicsRebuild) {
+        graphicsHeld = false;
+        graphicsNotice.visible = false;
+        root.dataset.graphics = 'restored';
+      }
+    })();
   });
   // Sound may start once the page has been touched or typed on: a touch counts when the finger lifts. Starting it
   // earlier would only be refused, with a warning. iOS shares the motion sensor (tilt steering) only from a tap too.
@@ -3815,7 +3857,7 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
         // A frame is drawn once the GPU is done with the one before last (RenderHost.gpuReady): a weak phone's GPU
         // handed frames faster than it draws them queues them up, Android's own drawing waits behind them, and a touch
         // meanwhile goes unanswered (Play's ANRs). Meanwhile the game runs on; only the picture waits.
-        const draw = (menuFrames & 1) === 0 && !worldMap.isOpen && renderHost.gpuReady(sinceDrawnSeconds);
+        const draw = !graphicsHeld && (menuFrames & 1) === 0 && !worldMap.isOpen && renderHost.gpuReady(sinceDrawnSeconds);
         if (draw) {
           // Frames on the road the phone cannot show as fast as its screen are capped evenly (FramePacing); the
           // dynamic resolution then aims at the rate paced at. Both count the frames drawn.
@@ -3825,6 +3867,7 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
           }
           if (simulating && adaptiveResolution.frame(sinceDrawnSeconds, workSinceDrawnSeconds)) {
             renderHost.setResolutionScale(adaptiveResolution.scale);
+            renderHost.setEffectLevel(adaptiveResolution.effectLevel);
             fitPixelSizes();
           }
           renderHost.setGrade(environment.grade);
@@ -3878,7 +3921,9 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
               pose,
               framePacing.paced ? framePacing.steadyCap : 0,
               renderHost.framesHeldBack,
+              renderHost.gpuMilliseconds,
             );
+            root.dataset.gpuMs = renderHost.gpuMilliseconds.toFixed(2);
           }
           sinceDrawnSeconds = 0;
           workSinceDrawnSeconds = 0;
@@ -3921,6 +3966,21 @@ async function start(strings: Strings, mirrorFiles: MirrorFiles | null): Promise
     renderHost.precompile();
   }
   renderHost.readPrograms();
+  if (config.debug.showPerfOverlay) {
+    renderHost.timeGpu();
+    // ?debug: every shader made after the boot, named (each one stalls a weak GPU, and with it Android's drawing),
+    // and counted on the page for the end-to-end tests.
+    shadersBuilt = renderHost.programTotal;
+    root.dataset.lateShaders = '0';
+    window.setInterval(() => {
+      const late = renderHost.programsAfter(shadersBuilt);
+      if (late.length > 0) {
+        logger.debug(`Shaders compiled after the boot: ${late.join(', ')}`);
+        root.dataset.lateShaders = String(Number(root.dataset.lateShaders) + late.length);
+        shadersBuilt += late.length;
+      }
+    }, 1000);
+  }
   applyFrameRate(settings.frameRate);
   loop.start();
   root.dataset.bootState = 'ready';

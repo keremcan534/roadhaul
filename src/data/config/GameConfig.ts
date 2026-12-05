@@ -33,6 +33,13 @@ export interface GameConfig {
      * rendering at that resolution costs more fill rate than low/mid devices have.
      */
     readonly maxPixelRatio: number;
+    /**
+     * The most pixels a CSS pixel gets when frames have time to spare: the
+     * dynamic resolution keeps maxPixelRatio (the preset's sharpness) while
+     * frames keep up, draws sharper up to this while they are quick, and
+     * gives that extra up first (AdaptiveResolution, sharp first).
+     */
+    readonly sharpestPixelRatio: number;
     readonly antialias: boolean;
     /**
      * The adaptive resolution lowers the pixel ratio to no less than this share of maxPixelRatio, and never under
@@ -655,6 +662,7 @@ export function isQualityChoice(value: unknown): value is QualityChoice {
 /** What a graphics preset sets (applyQualityPreset). */
 export interface QualityPreset {
   readonly maxPixelRatio: number;
+  readonly sharpestPixelRatio: number;
   /** The canvas's own edge smoothing: for the preset without the colour pass, which smooths them otherwise. */
   readonly antialias: boolean;
   readonly minResolutionScale: Fraction;
@@ -674,6 +682,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = fr
   // Every preset draws as sharp: a lower one gives up effects, plants and traffic, never the picture's pixels.
   low: {
     maxPixelRatio: 1.5,
+    sharpestPixelRatio: 2,
     // No colour pass to smooth the edges: the canvas does, cheaply on phones' tiled GPUs.
     antialias: true,
     minResolutionScale: 0.75,
@@ -689,6 +698,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = fr
   },
   medium: {
     maxPixelRatio: 1.5,
+    sharpestPixelRatio: 2,
     antialias: false,
     minResolutionScale: 0.75,
     rainDensity: 0.75,
@@ -703,6 +713,7 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = fr
   },
   high: {
     maxPixelRatio: 1.5,
+    sharpestPixelRatio: 2,
     antialias: false,
     minResolutionScale: 0.75,
     rainDensity: 1,
@@ -724,16 +735,34 @@ export const QUALITY_PRESETS: Readonly<Record<QualityLevel, QualityPreset>> = fr
  */
 export const ENTRY_GPU_MAX_PIXEL_RATIO = 1.25;
 export const ENTRY_GPU_MIN_RESOLUTION_SCALE = 0.8;
+/** The most they draw when frames have time to spare (sharpestPixelRatio). */
+export const ENTRY_GPU_SHARPEST_PIXEL_RATIO = 1.5;
+/**
+ * A weak GPU (deviceQuality.isWeakGpu) on a preset with the colour pass or
+ * shadows, chosen by the player: its edges smoothed by FXAA rather than
+ * multisampling (four samples a pixel through a half-float target is more
+ * than it fills), and the sun's shadow map at most this many texels square.
+ */
+export const WEAK_GPU_SHADOW_MAP_SIZE = 1024;
 
 /**
  * `config` with the graphics preset `level`: rain, smoke and dust, glows,
  * the colour pass and its bloom and smoothing, the sun's shadows, and how
- * much traffic. `entryGpu`: the weakest phones' sharpness.
+ * much traffic. `entryGpu`: the weakest phones' sharpness; `weakGpu` (an
+ * entry GPU is one): no multisampling, a smaller shadow map.
  */
-export function applyQualityPreset(config: GameConfig, level: QualityLevel, entryGpu = false): GameConfig {
-  const { trafficVehicles, ...preset } = QUALITY_PRESETS[level];
+export function applyQualityPreset(config: GameConfig, level: QualityLevel, entryGpu = false, weakGpu = entryGpu): GameConfig {
+  const { trafficVehicles, ...chosen } = QUALITY_PRESETS[level];
+  const preset = weakGpu
+    ? { ...chosen, msaaSamples: 0, shadowMapSize: Math.min(chosen.shadowMapSize, WEAK_GPU_SHADOW_MAP_SIZE) }
+    : chosen;
   const rendering = entryGpu
-    ? { ...preset, maxPixelRatio: ENTRY_GPU_MAX_PIXEL_RATIO, minResolutionScale: ENTRY_GPU_MIN_RESOLUTION_SCALE }
+    ? {
+        ...preset,
+        maxPixelRatio: ENTRY_GPU_MAX_PIXEL_RATIO,
+        sharpestPixelRatio: ENTRY_GPU_SHARPEST_PIXEL_RATIO,
+        minResolutionScale: ENTRY_GPU_MIN_RESOLUTION_SCALE,
+      }
     : preset;
   return {
     ...config,
@@ -752,6 +781,7 @@ export const DEFAULT_GAME_CONFIG: GameConfig = frozenCopy<GameConfig>({
   rendering: {
     quality: 'high',
     maxPixelRatio: 1.5,
+    sharpestPixelRatio: 2,
     antialias: false,
     minResolutionScale: 0.75,
     rainDensity: 1,
@@ -1226,6 +1256,11 @@ export function validateGameConfig(config: GameConfig, content: ContentCatalog):
   );
   validator.oneOf(rendering.quality, QUALITY_LEVELS, 'rendering.quality');
   validator.positiveNumber(rendering.maxPixelRatio, 'rendering.maxPixelRatio');
+  validator.check(
+    rendering.sharpestPixelRatio >= rendering.maxPixelRatio,
+    'rendering.sharpestPixelRatio',
+    'must be at least maxPixelRatio: the preset\'s own sharpness is never above the sharpest',
+  );
   validator.boolean(rendering.antialias, 'rendering.antialias');
   validator.check(
     Number.isFinite(rendering.minResolutionScale) && rendering.minResolutionScale > 0 && rendering.minResolutionScale <= 1,

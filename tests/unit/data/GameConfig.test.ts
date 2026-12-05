@@ -295,6 +295,20 @@ describe('GameConfig', () => {
     expect(validateGameConfig(applyQualityPreset(DEFAULT_GAME_CONFIG, 'low', true), catalog)).toEqual([]);
   });
 
+  it('lets every preset draw sharper than its own while frames have time to spare, the weakest GPUs too', () => {
+    for (const level of QUALITY_LEVELS) {
+      const preset = QUALITY_PRESETS[level];
+      expect(preset.sharpestPixelRatio, level).toBeGreaterThan(preset.maxPixelRatio);
+    }
+    const entry = applyQualityPreset(DEFAULT_GAME_CONFIG, 'high', true).rendering;
+    expect(entry.sharpestPixelRatio).toBeGreaterThan(entry.maxPixelRatio);
+    // A weak GPU on the high preset: FXAA rather than multisampling, a smaller shadow map, the rest as chosen.
+    const weak = applyQualityPreset(DEFAULT_GAME_CONFIG, 'high', false, true).rendering;
+    expect(weak).toMatchObject({ msaaSamples: 0, shadowMapSize: 1024, postProcessing: true, bloom: true, vegetationDensity: 1 });
+    const broken = { ...DEFAULT_GAME_CONFIG, rendering: { ...DEFAULT_GAME_CONFIG.rendering, sharpestPixelRatio: 1 } };
+    expect(validateGameConfig(broken, catalog).map((issue) => issue.path)).toContain('rendering.sharpestPixelRatio');
+  });
+
   it('asks less of weaker devices: less rain, smoke and traffic, no glows or colour pass on low', () => {
     const [low, medium, high] = QUALITY_LEVELS.map((level) => QUALITY_PRESETS[level]);
 

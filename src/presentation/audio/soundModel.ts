@@ -6,8 +6,11 @@ import { clamp01 } from '../../core/math/scalar';
  * is cut and the engine only coasts.
  */
 const IDLE_FUEL_REVS = 0.12;
-/** The engine's brightness (a low-pass filter's cutoff, Hz): coasting it is muffled, pulling hard it barks. */
-const COASTING_CUTOFF_HZ = 1300;
+/**
+ * The engine's brightness (a low-pass filter's cutoff, Hz): coasting it is muffled, pulling hard it barks. Coasting
+ * under the brakes it is still heard winding down (at 1,300 Hz the brakes' noise was all a player heard, December 2026).
+ */
+const COASTING_CUTOFF_HZ = 1900;
 const IDLING_CUTOFF_HZ = 3200;
 const PULLING_CUTOFF_HZ = 6500;
 /** Road and wind noise are at their loudest from this speed on, m/s (90 km/h). */
@@ -43,7 +46,7 @@ export function engineTone(out: EngineTone, rpm: number, load: number, idleRpm: 
   const revs = clamp01((rpm - idleRpm) / Math.max(1, maxRpm - idleRpm));
   // Even a light load burns fuel enough to sound it.
   out.pull = Math.max(Math.sqrt(work), 1 - revs / IDLE_FUEL_REVS, 0);
-  out.gain = Math.min(1, 0.55 + 0.25 * work + 0.2 * revs) * (0.7 + 0.3 * out.pull);
+  out.gain = Math.min(1, 0.55 + 0.25 * work + 0.2 * revs) * (0.8 + 0.2 * out.pull);
   const burning = IDLING_CUTOFF_HZ + (PULLING_CUTOFF_HZ - IDLING_CUTOFF_HZ) * work;
   out.cutoff = COASTING_CUTOFF_HZ + (burning - COASTING_CUTOFF_HZ) * out.pull;
   return out;
